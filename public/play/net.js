@@ -1,0 +1,189 @@
+// Room networking. The player who creates the room is the host: their browser runs the rules engine
+// and every other player connects to it directly (WebRTC through PeerJS, no game server needed).
+// For local testing, ?net=local uses a BroadcastChannel between tabs of one browser instead.
+
+import { createGame, act, tick, viewFor, setConnected } from "./engine.js";
+
+const PREFIX = "bananarchy-v1-";
+const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+export const newCode = () => Array.from({ length: 5 }, () => ALPHABET[Math.floor(Math.random() * ALPHABET.length)]).join("");
+export const MAX_PLAYERS = 6;
+
+const isLocalNet = () => new URLSearchParams(location.search).get("net") === "local";
+
+// ---------- transports ----------
+// A transport gives the host: onConnect(conn) with conn.send(msg), conn.onMessage(fn), conn.onClose(fn).
+// And gives a client: connect() -> conn.
+
+function peerOptions() {
+  return {
+    debug: 1,
+    config: { iceServers: [{ urls: "stun:stun.l.google.com:19302" }, { urls: "stun:stun1.l.google.com:19302" }, { urls: "stun:global.stun.twilio.com:3478" }] },
+  };
+}
+function wrapPeerConn(dc) {
+  const msgFns = [], closeFns = [];
+  dc.on("data", (d) => msgFns.forEach((f) => f(d)));
+  dc.on("close", () => closeFns.forEach((f) => f()));
+  dc.on("error", () => closeFns.forEach((f) => f()));
+  return { send: (m) => { try { if (dc.open) dc.send(m); } catch { /* dropped */ } }, onMessage: (f) => msgFns.push(f), onClose: (f) => closeFns.push(f), close: () => dc.close() };
+}
+
+function hostTransport(code, onConnect, onStatus) {
+  if (isLocalNet()) {
+    const bc = new BroadcastChannel(PREFIX + code);
+    const conns = new Map();
+    bc.onmessage = (e) => {
+      const { from, to, kind, msg } = e.data; if (to !== "host") return;
+      if (kind === "open") {
+        const msgFns = [], closeFns = [];
+        const conn = { send: (m) => bc.postMessage({ to: from, msg: m }), onMessage: (f) => msgFns.push(f), onClose: (f) => closeFns.push(f), _msg: msgFns, _close: closeFns };
+        conns.set(from, conn); onConnect(conn); bc.postMessage({ to: from, kind: "open" });
+      } else if (kind === "close") { conns.get(from)?._close.forEach((f) => f()); conns.delete(from); }
+      else conns.get(from)?._msg.forEach((f) => f(msg));
+    };
+    setTimeout(() => onStatus("open"), 0);
+    return { destroy: () => bc.close() };
+  }
+  const peer = new window.Peer(PREFIX + code, peerOptions());
+  peer.on("open", () => onStatus("open"));
+  peer.on("connection", (dc) => dc.on("open", () => onConnect(wrapPeerConn(dc))));
+  peer.on("error", (e) => onStatus("error", e.type === "unavailable-id" ? "That room code is taken. Try again." : `Connection problem (${e.type}).`));
+  peer.on("disconnected", () => { try { peer.reconnect(); } catch { /* ignore */ } });
+  return { destroy: () => peer.destroy() };
+}
+
+function clientConnect(code, onStatus) {
+  return new Promise((resolve, reject) => {
+    if (isLocalNet()) {
+      const bc = new BroadcastChannel(PREFIX + code);
+      const me = "c" + Math.random().toString(36).slice(2);
+      const msgFns = [], closeFns = [];
+      const t = setTimeout(() => reject(new Error("No room with that code is open right now.")), 4000);
+      bc.onmessage = (e) => {
+        const { to, kind, msg } = e.data; if (to !== me) return;
+        if (kind === "open") { clearTimeout(t); resolve({ send: (m) => bc.postMessage({ from: me, to: "host", msg: m }), onMessage: (f) => msgFns.push(f), onClose: (f) => closeFns.push(f), close: () => { bc.postMessage({ from: me, to: "host", kind: "close" }); bc.close(); } }); }
+        else msgFns.forEach((f) => f(msg));
+      };
+      addEventListener("beforeunload", () => bc.postMessage({ from: me, to: "host", kind: "close" }));
+      bc.postMessage({ from: me, to: "host", kind: "open" });
+      return;
+    }
+    const peer = new window.Peer(peerOptions());
+    const fail = (why) => { try { peer.destroy(); } catch { /* ignore */ } reject(new Error(why)); };
+    const t = setTimeout(() => fail("Couldn't reach that room. Check the code, and make sure the host still has the game open."), 15000);
+    peer.on("error", (e) => { clearTimeout(t); fail(e.type === "peer-unavailable" ? "No room with that code is open right now." : `Connection problem (${e.type}).`); });
+    peer.on("open", () => {
+      onStatus?.("connecting");
+      const dc = peer.connect(PREFIX + code, { reliable: true, serialization: "json" });
+      dc.on("open", () => { clearTimeout(t); const c = wrapPeerConn(dc); c.close = () => { dc.close(); peer.destroy(); }; resolve(c); });
+    });
+  });
+}
+
+// ---------- host ----------
+// Seats: [{name, token, conn|null, local:boolean}]. Seat 0 is the host.
+export class Host {
+  constructor(code, hostName, hostToken, onUpdate, onStatus) {
+    this.code = code; this.onUpdate = onUpdate;
+    this.seats = [{ name: hostName, token: hostToken, conn: null, local: true }];
+    this.settings = { reactSeconds: 6 };
+    this.game = null; this.lastSent = new Map();
+    this.transport = hostTransport(code, (conn) => this.accept(conn), onStatus);
+    this.timer = setInterval(() => this.tickNow(), 250);
+  }
+  accept(conn) {
+    const seatOf = () => this.seats.findIndex((x) => x.conn === conn);
+    conn.onMessage((m) => {
+      if (!m || typeof m !== "object") return;
+      let seat = seatOf();
+      if (m.t === "hello") {
+        const name = String(m.name || "Monkey").slice(0, 16).trim() || "Monkey";
+        const token = String(m.token || "");
+        seat = this.seats.findIndex((s) => s.token && s.token === token);
+        if (seat < 0) {
+          if (this.game) return conn.send({ t: "err", msg: "This game already started. Ask the host to start a new one." , fatal: true });
+          if (this.seats.length >= MAX_PLAYERS) return conn.send({ t: "err", msg: "This room is full (6 players).", fatal: true });
+          seat = this.seats.push({ name, token, conn }) - 1;
+        } else {
+          const old = this.seats[seat].conn; if (old && old !== conn) old.send({ t: "err", msg: "You joined from another tab.", fatal: true });
+          this.seats[seat].conn = conn; if (!this.game) this.seats[seat].name = name;
+          if (this.game) setConnected(this.game, seat, true);
+        }
+        this.lastSent.delete(seat);
+        this.broadcast(true);
+      } else if (m.t === "act" && seat >= 0) this.handleAct(seat, m.a);
+    });
+    conn.onClose(() => {
+      const seat = seatOf(); if (seat < 0) return;
+      this.seats[seat].conn = null;
+      if (!this.game) this.seats.splice(seat, 1);
+      else setConnected(this.game, seat, false);
+      this.broadcast(true);
+    });
+  }
+  handleAct(seat, a) {
+    if (!a || typeof a !== "object") return;
+    if (a.type === "rename" && !this.game) { this.seats[seat].name = String(a.name || "").slice(0, 16).trim() || this.seats[seat].name; return this.broadcast(true); }
+    if (seat === 0 && a.type === "settings" && !this.game) { const r = +a.reactSeconds; if ([3, 6, 10, 15].includes(r)) this.settings.reactSeconds = r; return this.broadcast(true); }
+    if (seat === 0 && a.type === "start") return this.start();
+    if (seat === 0 && a.type === "kick" && !this.game && a.seat > 0) { const s = this.seats[a.seat]; s?.conn?.send({ t: "err", msg: "The host removed you from the room.", fatal: true }); this.seats.splice(a.seat, 1); return this.broadcast(true); }
+    if (!this.game) return;
+    const err = act(this.game, seat, a);
+    if (err) this.sendTo(seat, { t: "err", msg: err });
+    this.broadcast();
+  }
+  start() {
+    const seats = this.seats.filter((s) => s.local || s.conn);
+    if (seats.length < 2) return this.sendTo(0, { t: "err", msg: "You need at least 2 players." });
+    this.seats = seats;
+    const deck = +new URLSearchParams(location.search).get("deck") || 0;
+    this.game = createGame(seats.map((s) => s.name), { settings: { reactSeconds: this.settings.reactSeconds }, bananaDeckSize: deck });
+    this.lastSent.clear();
+    this.broadcast(true);
+  }
+  newGame() { this.game = null; this.seats = this.seats.filter((s) => s.local || s.conn); this.lastSent.clear(); this.broadcast(true); }
+  tickNow() { if (this.game && !this.game.over) { tick(this.game); this.broadcast(); } }
+  lobby() { return { code: this.code, settings: this.settings, players: this.seats.map((s) => ({ name: s.name, connected: !!(s.local || s.conn) })) }; }
+  payload(seat) { return this.game ? { t: "view", view: viewFor(this.game, seat), lobby: this.lobby() } : { t: "lobby", lobby: this.lobby(), you: seat }; }
+  sendTo(seat, msg) { const s = this.seats[seat]; if (!s) return; if (s.local) this.onUpdate(msg); else s.conn?.send(msg); }
+  broadcast(force) {
+    const v = this.game ? this.game.version : -1;
+    this.seats.forEach((s, i) => {
+      const key = this.game ? `${v}` : JSON.stringify(this.lobby()) + i;
+      // Views carry countdowns, so resend every 2s while a timer runs to keep clocks in step.
+      const last = this.lastSent.get(i);
+      const timing = this.game && (this.game.window || this.game.prompts.length);
+      if (!force && last && last.key === key && (!timing || Date.now() - last.at < 2000)) return;
+      this.lastSent.set(i, { key, at: Date.now() });
+      this.sendTo(i, this.payload(i));
+    });
+  }
+  // The host's own actions go through the same path as everyone else's.
+  send(msg) { if (msg.t === "act") this.handleAct(0, msg.a); }
+  destroy() { clearInterval(this.timer); this.transport.destroy(); }
+}
+
+// ---------- client ----------
+export class Client {
+  constructor(code, name, token, onUpdate, onStatus) {
+    this.code = code; this.name = name; this.token = token; this.onUpdate = onUpdate; this.onStatus = onStatus;
+    this.closed = false; this.connect(0);
+  }
+  async connect(attempt) {
+    this.onStatus(attempt ? "reconnecting" : "connecting");
+    try {
+      this.conn = await clientConnect(this.code, this.onStatus);
+      this.onStatus("open");
+      this.conn.onMessage((m) => { if (m?.t === "err" && m.fatal) { this.closed = true; } this.onUpdate(m); });
+      this.conn.onClose(() => { if (!this.closed) { this.onStatus("lost"); setTimeout(() => this.connect(attempt + 1), 1500); } });
+      this.conn.send({ t: "hello", name: this.name, token: this.token });
+    } catch (e) {
+      if (this.closed) return;
+      if (attempt < 2) setTimeout(() => this.connect(attempt + 1), 2000);
+      else this.onStatus("failed", e.message);
+    }
+  }
+  send(msg) { this.conn?.send(msg); }
+  destroy() { this.closed = true; this.conn?.close?.(); }
+}
