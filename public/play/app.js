@@ -142,6 +142,10 @@ function render() {
   const h = document.querySelector(".hand"); if (h) h.scrollLeft = keepHand;
   const o = document.querySelector(".opps"); if (o) o.scrollLeft = keepOpps;
   updateTimers();
+  if (S.sel && selOptions()?.kind === "hand" && S.scrolledFor !== S.sel.cid + S.sel.i) {
+    S.scrolledFor = S.sel.cid + S.sel.i;
+    document.querySelector(".hand .hc.pickable")?.scrollIntoView({ behavior: "smooth", block: "end", inline: "nearest" });
+  }
 }
 
 function homeHTML() {
@@ -345,6 +349,7 @@ function sheetHTML() {
 function promptHTML(pr) {
   const v = V(); let opts = "";
   if (pr.kind === "banana") opts = pr.options.map((id) => { const f = bananaById(id); if (!f) return ""; return `<button class="opt ${S.promptPick === id ? "sel" : ""}" data-act="answer" data-v="${id}"><img src="${bananaImg(f.b)}" alt="">${esc(bLabel(f.b))}<span class="note">${esc(f.owner === S.you ? "yours" : v.players[f.owner].name)}</span></button>`; }).join("");
+  else if (pr.kind === "hand") opts = pr.options.map((id) => { const k = v.hand.find((h) => h.id === id)?.k; return k ? `<button class="opt card" data-act="answer" data-v="${id}"><img src="${IMG(k)}" alt="${esc(CARD_DEFS[k].name)}"></button>` : ""; }).join("");
   else if (pr.kind === "card") opts = pr.options.map((id, n) => `<button class="opt card" data-act="answer" data-v="${id}"><img src="${IMG(pr.reveal?.[n] || "monkey-back")}" alt="${esc(CARD_DEFS[pr.reveal?.[n]]?.name || "card")}"></button>`).join("");
   else if (pr.kind === "player") opts = pr.options.map((i) => `<button class="opt" data-act="answer" data-v="${i}" data-num>${esc(pn(i))}</button>`).join("");
   else if (pr.kind === "dir") opts = `<button class="opt" data-act="answer" data-v="left">⬅ Left</button><button class="opt" data-act="answer" data-v="right">Right ➡</button>`;

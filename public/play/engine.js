@@ -102,7 +102,7 @@ export const TARGETS = {
     { key: "player", kind: "player", label: "Toss it to…", opts: (s, me, t) => others(s, me).filter((i) => i !== bananaOwner(s, t.banana)) },
   ],
   trick:      [
-    { key: "hand", kind: "hand", label: "Pick a card to give away", opts: (s, me, t, playing) => s.players[me].hand.filter((c) => c !== playing) },
+    { key: "hand", kind: "hand", label: "Tap one of your cards to give away", opts: (s, me, t, playing) => s.players[me].hand.filter((c) => c !== playing) },
     { key: "player", kind: "player", label: "Take two random cards from…", opts: (s, me) => others(s, me).filter((i) => s.players[i].hand.length > 0) },
   ],
   yoink:      [{ key: "banana", kind: "banana", label: "Yoink which banana?", opts: (s, me) => (s.window?.kind === "yoink" ? s.window.moved : []).filter((b) => { const o = bananaOwner(s, b); return o >= 0 && o !== me && !findBanana(s, b).stashed; }) }],
@@ -354,8 +354,7 @@ function answerPrompt(s, prompt, value) {
 }
 const pick = (s, arr) => arr[Math.floor(s.rand() * arr.length)];
 function defaultAnswer(s, p) {
-  if (p.kind === "banana" || p.kind === "card" || p.kind === "player") return pick(s, p.options);
-  if (p.kind === "targets") return null; // give up on replaying
+  if (["banana", "card", "player", "hand"].includes(p.kind)) return pick(s, p.options);
   return null;
 }
 

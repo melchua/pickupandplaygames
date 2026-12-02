@@ -122,7 +122,8 @@ h1, h2, h3, .display { font-family: var(--display); font-weight: 900; letter-spa
 .hand .hc.playable img { box-shadow: 0 0 0 3px var(--banana), 0 4px 10px rgba(0,0,0,.25); }
 .hand .hc.playable { transform: translateY(-6px); }
 .hand .hc.react img { box-shadow: 0 0 0 3px var(--reaction), 0 4px 10px rgba(0,0,0,.25); animation: pulse .6s infinite alternate; }
-.hand .hc.pickable img { outline: 3px dashed var(--reaction); }
+.hand .hc.pickable { transform: translateY(-8px); cursor: pointer; }
+.hand .hc.pickable img { box-shadow: 0 0 0 4px var(--reaction), 0 6px 12px rgba(0,0,0,.3); animation: pulse .7s infinite alternate; }
 .hand .hc.picked img { outline: 3px solid var(--action); }
 
 /* targeting banner */
