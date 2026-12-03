@@ -1,6 +1,12 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  async rewrites() {
+    return [
+      // Bananarchy Online (the banana-grabbing arcade game) is a self-contained static page in public/online.
+      { source: "/online", destination: "/online/index.html" },
+    ];
+  },
   async redirects() {
     return [
       // Printed rulebook QR codes point here. Do not remove.
