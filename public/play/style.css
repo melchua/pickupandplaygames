@@ -180,3 +180,146 @@ h1, h2, h3, .display { font-family: var(--display); font-weight: 900; letter-spa
   .pile, .pile img { width: 70px; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* ================= Banana Rings look (chosen 2026-12-03) ================= */
+:root { --ink: #000; --cream: #fff; --line: #000; --muted: #3a3a36; --player: #a060af; --shadow: 3px 3px 0 #000; --radius: 16px; }
+body {
+  background: #f3941c;
+  background-image: repeating-radial-gradient(circle at 50% 30%, #fedf23 0 90px, #ffc627 90px 180px, #fab718 180px 270px, #f6a31a 270px 360px, #f3941c 360px 450px);
+  background-attachment: fixed;
+}
+.hero img.logo { filter: drop-shadow(4px 5px 0 #000); width: min(340px, 86vw); }
+.hero p { color: #000; font-weight: 700; background: #fff; display: inline-block; padding: 6px 12px; border: 2.5px solid #000; border-radius: 12px; box-shadow: 3px 3px 0 #000; transform: rotate(-1deg); }
+.cardstrip img { border: 2.5px solid #000; box-shadow: 3px 3px 0 #000; }
+.panel { border: 3px solid #000; border-radius: 20px; box-shadow: 6px 6px 0 #000; }
+.panel h2 { font-size: 32px; text-transform: uppercase; }
+.field label { color: #000; font-family: var(--display); font-size: 16px; letter-spacing: .04em; font-weight: 400; }
+.field input, .field select { border: 3px solid #000; border-radius: 12px; background: #fff; box-shadow: inset 0 3px 0 #ededed; }
+.btn { border: 3px solid #000; box-shadow: 3px 3px 0 #000; font-family: var(--display); font-weight: 400; font-size: 18px; letter-spacing: .03em; text-transform: uppercase; border-radius: 14px; }
+.btn:active { transform: translate(3px, 3px); box-shadow: none; }
+.btn.primary { background: #f45b69; color: #fff; text-shadow: 1px 1px 0 #000; }
+.btn.small { font-size: 14px; padding: 5px 10px; }
+.btn.ghost { border-color: #000; box-shadow: 2px 2px 0 #000; }
+.or, .note { color: #000; }
+.code { background: #fedf23; border: 3px solid #000; box-shadow: 4px 4px 0 #000; transform: rotate(-1.5deg); font-size: 52px; }
+.plist li { border-bottom: 2px solid #000; }
+.plist .tag { color: #000; font-family: var(--display); font-size: 14px; }
+
+.topbar { background: #000; color: #fff; border-radius: 14px; padding: 6px 10px; margin-top: 2px; }
+.topbar .title { color: #ffc627; }
+.topbar .pill { background: #ffc627; border: 0; color: #000; }
+.topbar .btn { box-shadow: none; border-width: 2px; border-color: #fff; background: transparent; color: #fff; }
+.pbox { border: 3px solid #000; border-radius: 14px; box-shadow: 3px 3px 0 #000; }
+.pbox:nth-child(odd) { transform: rotate(-.8deg); }
+.pbox:nth-child(even) { transform: rotate(.8deg); }
+.pbox.active { background: #fedf23; box-shadow: 4px 4px 0 #000; border-color: #000; }
+.pbox .pname { font-family: var(--display); font-weight: 400; font-size: 17px; }
+.pbox .pname .turn { background: #f45b69; }
+.pbox .meta { color: #000; }
+.chip img { border: 1.5px solid #000; box-shadow: 1.5px 1.5px 0 #000; }
+
+.table { background: #ffc627; background-image: repeating-radial-gradient(circle at 60% 50%, #fedf23 0 40px, #ffc627 40px 80px, #fab718 80px 120px, #f6a31a 120px 160px); border: 3px solid #000; border-radius: 22px; box-shadow: 6px 6px 0 #000; color: #000; }
+.status { color: #fff; -webkit-text-stroke: 1.2px #000; text-shadow: 2px 3px 0 #000; font-size: 26px; letter-spacing: .02em; }
+.substatus { color: #000; font-weight: 600; background: #fff; border: 2px solid #000; border-radius: 10px; padding: 2px 8px; }
+.pile img, .stack .sc img, .discardimg { border: 2.5px solid #000; box-shadow: 3px 3px 0 #000; }
+.pile .n { border: 2px solid #fff; }
+.timer { background: #000; border: 2px solid #000; height: 12px; }
+.timer i { background: #f45b69; }
+.ticker { border: 3px solid #000; border-radius: 14px; color: #3a3a36; box-shadow: 3px 3px 0 #000; }
+.mine { border: 3px solid #000; border-radius: 20px 20px 16px 16px; box-shadow: 0 -4px 0 #000 inset, 5px 5px 0 #000; }
+.mine.active { border-color: #000; box-shadow: 5px 5px 0 #000; background: #fff; outline: 4px solid #a060af; }
+.mine .head .who { font-family: var(--display); font-weight: 400; font-size: 20px; }
+.hand .hc img { border: 2.5px solid #000; box-shadow: 3px 3px 0 #000; }
+.hand .hc.playable img { box-shadow: 0 0 0 3px #fedf23, 4px 5px 0 3px #000; }
+.banner { border: 3px solid #000; background: #0084d0; box-shadow: 4px 4px 0 #000; font-family: var(--display); font-size: 18px; }
+.sheet { background: #fff; border: 3px solid #000; border-bottom: 0; border-radius: 26px 26px 0 0; background-image: radial-gradient(circle at 50% 0, #fedf23 0 120px, #ffc627 120px 220px, transparent 220px); }
+.sheet .bigcard { border: 3px solid #000; box-shadow: 6px 6px 0 #000; transform: rotate(-1.5deg); }
+.sheet .opt { border: 3px solid #000; box-shadow: 3px 3px 0 #000; }
+.scrim { background: rgba(0,0,0,.6); }
+@media (min-width: 700px) { .sheet { border-radius: 26px; border-bottom: 3px solid #000; } }
+
+/* ================= Motion ================= */
+/* Rings drift outward on the menus (not during play, to save phone batteries). */
+@property --ro { syntax: "<length>"; inherits: false; initial-value: 0px; }
+body[data-screen="home"], body[data-screen="lobby"], body[data-screen="joining"], body[data-screen="over"] {
+  background-image: repeating-radial-gradient(circle at 50% 30%, #fedf23 calc(var(--ro) + 0px) calc(var(--ro) + 90px), #ffc627 calc(var(--ro) + 90px) calc(var(--ro) + 180px), #fab718 calc(var(--ro) + 180px) calc(var(--ro) + 270px), #f6a31a calc(var(--ro) + 270px) calc(var(--ro) + 360px), #f3941c calc(var(--ro) + 360px) calc(var(--ro) + 450px));
+  animation: rings 28s linear infinite;
+}
+@keyframes rings { to { --ro: 450px; } }
+
+/* Springy buttons */
+.btn { transition: transform .12s cubic-bezier(.3,1.6,.5,1), box-shadow .12s; }
+@media (hover: hover) { .btn:not(:disabled):hover { transform: translate(-1px, -2px); box-shadow: 4px 5px 0 #000; } }
+.btn:not(:disabled):active { transform: translate(3px, 3px) scale(.97); box-shadow: 0 0 0 #000; transition-duration: .04s; }
+.btn.primary.big:not(:disabled) { animation: nudge 3.2s ease-in-out 1.5s infinite; }
+@keyframes nudge { 0%, 86%, 100% { rotate: 0deg; scale: 1; } 89% { rotate: -2.5deg; scale: 1.04; } 93% { rotate: 2deg; scale: 1.04; } 96% { rotate: -1deg; scale: 1; } }
+
+/* Entrances: JS adds .in (once per element) and sets the delay. */
+.in { animation-duration: .55s; animation-fill-mode: backwards; animation-timing-function: cubic-bezier(.2,1.4,.4,1); }
+.in.pop { animation-name: pop; }
+.in.rise { animation-name: rise; }
+.in.drop { animation-name: drop; }
+.in.deal { animation-name: deal; animation-duration: .6s; }
+.in.fan { animation-name: fan; animation-duration: .7s; }
+.in.slam { animation-name: slam; animation-duration: .5s; animation-timing-function: cubic-bezier(.2,1.2,.3,1); }
+.in.stamp { animation-name: stamp; animation-duration: .45s; }
+.in.wiggle { animation-name: wiggle; animation-duration: .8s; animation-timing-function: ease-out; }
+.in.bump { animation-name: bump; animation-duration: .4s; }
+.in.slide { animation-name: slide; animation-duration: .4s; animation-timing-function: ease-out; }
+.in.sheetup > .sheet { animation: sheetup .42s cubic-bezier(.2,1.25,.4,1) backwards; }
+.in.sheetup { animation: fade .25s ease-out backwards; }
+@keyframes pop { from { opacity: 0; transform: scale(.4) rotate(-8deg); } to { opacity: 1; transform: none; } }
+@keyframes rise { from { opacity: 0; transform: translateY(28px) scale(.96); } to { opacity: 1; transform: none; } }
+@keyframes drop { from { opacity: 0; transform: translateY(-40px) rotate(-2deg); } to { opacity: 1; transform: none; } }
+@keyframes deal { from { opacity: 0; transform: translateY(90px) rotate(18deg) scale(.7); } to { opacity: 1; transform: none; } }
+@keyframes fan { from { opacity: 0; transform: translateY(40px) rotate(0deg) scale(.6); } to { opacity: 1; transform: rotate(var(--r)); } }
+@keyframes slam { 0% { opacity: 0; transform: scale(1.9) rotate(-14deg); } 60% { opacity: 1; transform: scale(.94) rotate(2deg); } 100% { transform: none; } }
+@keyframes stamp { 0% { opacity: 0; transform: scale(2.4) rotate(-20deg); } 100% { opacity: 1; transform: none; } }
+@keyframes wiggle { 0%, 100% { transform: none; } 20% { transform: rotate(-3deg) scale(1.04); } 40% { transform: rotate(3deg) scale(1.04); } 60% { transform: rotate(-2deg); } 80% { transform: rotate(1deg); } }
+@keyframes bump { 0% { transform: scale(1); } 40% { transform: scale(1.35); } 100% { transform: scale(1); } }
+@keyframes slide { from { opacity: 0; transform: translateX(-16px); } to { opacity: 1; transform: none; } }
+@keyframes sheetup { from { transform: translateY(70%); } to { transform: none; } }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+.pbox.in.wiggle:nth-child(odd), .pbox.in.wiggle:nth-child(even) { animation-name: wiggle; }
+.stack .sc.cancelled.in::after { animation: stamp .45s cubic-bezier(.2,1.4,.4,1) both; }
+
+/* Idle life */
+.hero img.logo { animation: bob 3.6s ease-in-out infinite; }
+@keyframes bob { 0%, 100% { transform: translateY(0) rotate(-1deg); } 50% { transform: translateY(-6px) rotate(1deg); } }
+.code span { display: inline-block; animation: hop 2.4s ease-in-out infinite; animation-delay: calc(var(--i) * .12s); }
+@keyframes hop { 0%, 70%, 100% { transform: none; } 80% { transform: translateY(-7px) rotate(-6deg); } 90% { transform: translateY(1px); } }
+.hand .hc.playable img { animation: glow 1.6s ease-in-out infinite; }
+@keyframes glow { 0%, 100% { box-shadow: 0 0 0 3px #fedf23, 4px 5px 0 3px #000; } 50% { box-shadow: 0 0 0 5px #fff36b, 4px 5px 0 3px #000; } }
+.hand .hc { transition: transform .18s cubic-bezier(.3,1.6,.5,1); }
+@media (hover: hover) { .hand .hc:hover { transform: translateY(-12px) rotate(-2deg); } }
+.hand .hc:active { transform: translateY(-4px) scale(.96); }
+.pbox.active .pname .turn, .mine .head .pill { animation: throb 1.2s ease-in-out infinite; display: inline-block; }
+@keyframes throb { 0%, 100% { scale: 1; } 50% { scale: 1.12; } }
+.timer.hurry i { animation: blink .35s steps(2) infinite; }
+@keyframes blink { 50% { background: #fff; } }
+.thinking::after { content: ""; animation: dots 1.2s steps(4) infinite; }
+@keyframes dots { 0% { content: ""; } 25% { content: "."; } 50% { content: ".."; } 75% { content: "..."; } }
+#toast { transition: transform .35s cubic-bezier(.2,1.5,.4,1), opacity .2s; border: 3px solid #000; box-shadow: 4px 4px 0 #000; background: #fff; color: #000; font-family: var(--display); font-size: 18px; font-weight: 400; }
+
+/* Flying cards and bananas (JS clones them into this layer) */
+.flyer { position: fixed; z-index: 60; pointer-events: none; border-radius: 6px; will-change: transform; }
+.poof { position: fixed; z-index: 60; pointer-events: none; }
+
+/* Big splash: "Your turn!", "Denied!" */
+.splash { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; pointer-events: none; }
+.splash b { font-family: var(--display); font-weight: 900; font-size: clamp(54px, 16vw, 110px); color: #fff; -webkit-text-stroke: 3px #000; text-shadow: 5px 6px 0 #000; letter-spacing: .02em; padding: 0 16px; text-align: center; line-height: 1; animation: splash 1.3s cubic-bezier(.2,1.4,.4,1) both; }
+.splash.pink b { color: #f45b69; }
+.splash::before { content: ""; position: absolute; width: 140vmax; height: 140vmax; border-radius: 50%; background: repeating-radial-gradient(circle, rgba(254,223,35,.95) 0 40px, rgba(255,198,39,.95) 40px 80px, rgba(250,183,24,.95) 80px 120px, rgba(246,163,26,.95) 120px 160px); animation: burst 1.3s ease-out both; }
+.splash.pink::before { background: repeating-radial-gradient(circle, rgba(244,91,105,.92) 0 40px, rgba(242,89,68,.92) 40px 80px); }
+@keyframes splash { 0% { opacity: 0; transform: scale(.2) rotate(-12deg); } 25% { opacity: 1; transform: scale(1.08) rotate(3deg); } 35% { transform: scale(1) rotate(-2deg); } 75% { opacity: 1; transform: scale(1) rotate(-2deg); } 100% { opacity: 0; transform: scale(1.6) rotate(-2deg); } }
+@keyframes burst { 0% { transform: scale(0); opacity: 1; } 35% { transform: scale(1); opacity: .9; } 75% { opacity: .9; } 100% { transform: scale(1.1); opacity: 0; } }
+
+/* Winner: banana rain */
+.rain { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 40; }
+.rain img { position: absolute; top: -80px; width: 44px; border: 2px solid #000; border-radius: 5px; animation: fall linear both; }
+@keyframes fall { to { transform: translateY(calc(100vh + 120px)) rotate(var(--spin)); } }
+.crown { animation: crown 1s cubic-bezier(.2,1.6,.4,1) both, bob 3s ease-in-out 1s infinite; }
+@keyframes crown { from { transform: translateY(-120px) scale(.3) rotate(-30deg); opacity: 0; } to { transform: none; opacity: 1; } }
+.rank.win { animation: wiggle 1s ease-out .9s both; }
+
+@media (prefers-reduced-motion: reduce) { body { animation: none !important; } .splash, .rain, .flyer, .poof { display: none !important; } }
