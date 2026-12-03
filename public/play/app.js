@@ -20,7 +20,7 @@ const S = {
   sel: null,          // targeting: {cid, k, steps, i, t}
   detail: null,       // card id shown in the detail sheet
   sheet: null,        // "log" | "help" | "special-stash" | "special-refill"
-  refillPick: [], promptPick: null, lastLog: 0, flashUid: 0,
+  refillPick: [], promptPick: null, lastLog: 0,
 };
 
 function toast(msg) {
@@ -50,6 +50,11 @@ function onMessage(m) {
     render();
     const fresh = m.view.log.filter((l) => l.i > S.lastLog); S.lastLog = m.view.log.at(-1)?.i ?? S.lastLog;
     if (prev && fresh.length && navigator.vibrate && fresh.some((l) => l.fx === "play")) try { navigator.vibrate(30); } catch { /* ignore */ }
+    if (prev && !m.view.over) for (const l of fresh) {
+      if (l.fx === "turn" && m.view.active === S.you && /starts their turn/.test(l.text)) splash("Your turn!");
+      else if (l.fx === "cancel") splash((l.text.match(/cancelled by (.+?)!?$/)?.[1] || "Denied") + "!", true);
+      else if (l.fx === "slip") splash("Slipped!", true);
+    }
   }
 }
 function onStatus(st, msg) {
@@ -129,8 +134,100 @@ function advanceSel() {
 }
 function choose(val) { if (!S.sel) return; const st = S.sel.steps[S.sel.i]; S.sel.t[st.key] = val; S.sel.i++; advanceSel(); render(); }
 
+// ---------- motion ----------
+// The UI re-renders with innerHTML, so animation is keyed: an element animates the first time its key
+// (data-anim="effect|key", space separated) appears, and keeps its place in the animation across re-renders.
+const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+const STAGGER = { deal: 70, fan: 80, rise: 55, pop: 35, slide: 60 };
+const seen = new Map(); let seenScreen = "";
+const flying = new Set();
+const ak = (x) => String(x).replace(/[^\w-]/g, "_"); // safe animation key
+function turnKey() { const l = V()?.log.findLast((x) => x.fx === "turn"); return l ? l.i : 0; }
+function snapshot() {
+  const r = (el) => el.getBoundingClientRect();
+  const snap = { had: !!document.querySelector(".game"), b: new Map(), hand: new Map(), who: new Map(), top: document.querySelector(".stack .sc.top")?.dataset.uid };
+  document.querySelectorAll("[data-bid]").forEach((el) => snap.b.set(el.dataset.bid, { r: r(el.querySelector("img")), o: el.dataset.owner, src: el.querySelector("img").src, stashed: el.classList.contains("stashed") }));
+  document.querySelectorAll(".hand .hc").forEach((el) => snap.hand.set(el.dataset.c, r(el.querySelector("img"))));
+  document.querySelectorAll("[data-who]").forEach((el) => snap.who.set(el.dataset.who, r(el)));
+  return snap;
+}
+function motion(before) {
+  if (seenScreen !== S.screen) { seen.clear(); seenScreen = S.screen; if (S.screen === "over") rain(); }
+  const now = performance.now(), live = new Set(), counts = {}, still = reduced();
+  document.querySelectorAll("[data-anim]").forEach((el) => {
+    let hit = null;
+    for (const tok of el.dataset.anim.split(" ")) {
+      live.add(tok);
+      let rec = seen.get(tok);
+      if (!rec) { const fx = tok.split("|")[0]; const n = (counts[fx] = (counts[fx] ?? -1) + 1); rec = { t: now, d: (STAGGER[fx] || 0) * n }; seen.set(tok, rec); }
+      if (!hit && now - rec.t < rec.d + 800) hit = [tok.split("|")[0], rec];
+    }
+    if (hit && !still) { el.classList.add("in", hit[0]); el.style.animationDelay = `${Math.round(hit[1].d - (now - hit[1].t))}ms`; }
+  });
+  for (const k of seen.keys()) if (!live.has(k)) seen.delete(k);
+  if (!before?.had || !document.querySelector(".game") || still) return hideFlying();
+  const v = V(), pile = document.querySelector('[data-pile="banana"] img')?.getBoundingClientRect();
+  // bananas: fly between players, fly in from the pile, poof when they leave the game
+  document.querySelectorAll("[data-bid]").forEach((el) => {
+    const o = before.b.get(el.dataset.bid), img = el.querySelector("img");
+    if (o && o.o !== el.dataset.owner) fly(el, img, o.r, { arc: 70, spin: 360 });
+    else if (!o && pile) fly(el, img, pile, { arc: 50, spin: 180 });
+  });
+  for (const [id, o] of before.b) if (!document.querySelector(`[data-bid="${CSS.escape(id)}"]`)) poof(o);
+  // a newly played card flies from the hand (or the player's box) onto the table
+  const top = v.stack.at(-1), topEl = document.querySelector(".stack .sc.top");
+  if (top && topEl && String(top.uid) !== before.top) {
+    const from = top.by === S.you ? before.hand.get(String(top.card)) : before.who.get(String(top.by));
+    if (from) { topEl.classList.remove("in", "slam"); fly(topEl, topEl.querySelector("img"), from, { arc: 40, spin: -20, land: true }); }
+  }
+  hideFlying();
+}
+function hideFlying() { for (const k of flying) document.querySelectorAll(`[data-fkey="${CSS.escape(k)}"]`).forEach((e) => { e.style.visibility = "hidden"; }); }
+function fly(el, img, from, { arc = 60, spin = 0, land = false } = {}) {
+  const to = img.getBoundingClientRect(); if (!to.width || !from.width) return;
+  const key = el.dataset.fkey; if (!key || flying.has(key)) return;
+  const f = img.cloneNode(); f.className = "flyer"; f.removeAttribute("style");
+  Object.assign(f.style, { left: to.left + "px", top: to.top + "px", width: to.width + "px", height: to.height + "px" });
+  document.body.appendChild(f);
+  flying.add(key); el.style.visibility = "hidden";
+  const dx = from.left - to.left, dy = from.top - to.top, sc = from.width / to.width;
+  const dist = Math.hypot(dx, dy), ms = Math.min(850, 380 + dist * 0.9);
+  const frames = [
+    { transform: `translate(${dx}px,${dy}px) scale(${sc})`, offset: 0 },
+    { transform: `translate(${dx / 2}px,${dy / 2 - arc}px) scale(${Math.max(sc, 1) * 1.35}) rotate(${spin / 2}deg)`, offset: 0.5 },
+    land ? { transform: "scale(1.12) rotate(-3deg)", offset: 0.85 } : { transform: "scale(1.15)", offset: 0.9 },
+    { transform: "none", offset: 1 },
+  ];
+  const done = () => { f.remove(); flying.delete(key); document.querySelectorAll(`[data-fkey="${CSS.escape(key)}"]`).forEach((e) => { e.style.visibility = ""; }); };
+  const a = f.animate(frames, { duration: ms, easing: "cubic-bezier(.45,.05,.35,1)" });
+  a.onfinish = done; a.oncancel = done; setTimeout(done, ms + 400);
+}
+function poof(o) {
+  const f = document.createElement("img"); f.src = o.src; f.className = "poof"; f.alt = "";
+  Object.assign(f.style, { left: o.r.left + "px", top: o.r.top + "px", width: o.r.width + "px" });
+  document.body.appendChild(f);
+  const a = f.animate([{ transform: "none", opacity: 1 }, { transform: "scale(1.8) rotate(25deg)", opacity: 0.9, offset: 0.4 }, { transform: "translateY(30px) scale(.2) rotate(90deg)", opacity: 0 }], { duration: 650, easing: "ease-in" });
+  a.onfinish = () => f.remove(); setTimeout(() => f.remove(), 1200);
+}
+function splash(text, pink = false) {
+  if (reduced()) return;
+  document.querySelector(".splash")?.remove();
+  const d = document.createElement("div"); d.className = "splash" + (pink ? " pink" : ""); d.setAttribute("aria-hidden", "true");
+  const b = document.createElement("b"); b.textContent = text; d.appendChild(b); document.body.appendChild(d);
+  setTimeout(() => d.remove(), 1400);
+}
+function rain() {
+  if (reduced()) return;
+  const r = document.createElement("div"); r.className = "rain"; r.setAttribute("aria-hidden", "true");
+  const kinds = ["banana-1", "banana-1", "banana-2", "banana-3", "banana-1", "banana-2"];
+  r.innerHTML = Array.from({ length: 28 }, (_, i) => `<img src="${IMG(kinds[i % kinds.length])}" alt="" style="left:${Math.random() * 96}%;animation-duration:${2.4 + Math.random() * 2.6}s;animation-delay:${Math.random() * 1.8}s;--spin:${(Math.random() < 0.5 ? -1 : 1) * (180 + Math.random() * 540)}deg">`).join("");
+  document.body.appendChild(r); setTimeout(() => r.remove(), 7500);
+}
+
 // ---------- rendering ----------
 function render() {
+  const before = S.screen === "game" ? snapshot() : null;
+  document.body.dataset.screen = S.screen;
   const keepHand = document.querySelector(".hand")?.scrollLeft ?? 0;
   const keepOpps = document.querySelector(".opps")?.scrollLeft ?? 0;
   if (S.screen === "home") $app.innerHTML = homeHTML();
@@ -142,6 +239,7 @@ function render() {
   const h = document.querySelector(".hand"); if (h) h.scrollLeft = keepHand;
   const o = document.querySelector(".opps"); if (o) o.scrollLeft = keepOpps;
   updateTimers();
+  motion(before);
   if (S.sel && selOptions()?.kind === "hand" && S.scrolledFor !== S.sel.cid + S.sel.i) {
     S.scrolledFor = S.sel.cid + S.sel.i;
     document.querySelector(".hand .hc.pickable")?.scrollIntoView({ behavior: "smooth", block: "end", inline: "nearest" });
@@ -154,9 +252,9 @@ function homeHTML() {
   <div class="hero">
     <img class="logo" src="/bananarchy-wordmark.png" alt="Bananarchy">
     <p>The card game where you never wait your turn. 2 to 6 players, about 30 minutes.</p>
-    <div class="cardstrip">${["steal", "yoink", "gorilla", "smash", "denied"].map((k, i) => `<img src="${IMG(k)}" alt="" style="--r:${(i - 2) * 5}deg">`).join("")}</div>
+    <div class="cardstrip">${["steal", "yoink", "gorilla", "smash", "denied"].map((k, i) => `<img src="${IMG(k)}" alt="" style="--r:${(i - 2) * 5}deg" data-anim="fan|strip${i}">`).join("")}</div>
   </div>
-  <div class="panel">
+  <div class="panel" data-anim="rise|home-panel">
     <div class="field"><label for="name">Your monkey name</label><input id="name" maxlength="16" autocomplete="nickname" placeholder="e.g. Capuchin Mel" value="${esc(S.name)}"></div>
     ${joining ? `
       <div class="field"><label for="code">Room code</label><input id="code" value="${esc(S.code)}" maxlength="6" autocapitalize="characters"></div>
@@ -173,7 +271,7 @@ function homeHTML() {
 function joiningHTML() {
   const failed = S.status === "failed";
   return `<div class="hero"><img class="logo" src="/bananarchy-wordmark.png" alt="Bananarchy"></div>
-  <div class="panel" style="text-align:center">
+  <div class="panel" style="text-align:center" data-anim="rise|join-panel">
     <h2>${failed ? "Couldn't join" : "Joining room " + esc(S.code) + "…"}</h2>
     <p class="note">${failed ? esc(S.statusMsg) : "Swinging over to your friend's table."}</p>
     ${failed ? `<div class="row" style="justify-content:center;margin-top:10px"><button class="btn primary" data-act="join">Try again</button><button class="btn" data-act="leave">Back</button></div>` : ""}
@@ -183,16 +281,16 @@ function lobbyHTML() {
   const L = S.lobby; const link = `${location.origin}${location.pathname}?room=${L.code}${netQuery}`;
   const n = L.players.length;
   return `<div class="hero" style="padding-top:16px"><img class="logo" src="/bananarchy-wordmark.png" alt="Bananarchy" style="width:min(220px,60vw)"></div>
-  <div class="panel">
+  <div class="panel" data-anim="rise|lobby-panel">
     <div class="row split"><h2>Room</h2><button class="btn small ghost" data-act="leave">Leave</button></div>
-    <div class="code">${esc(L.code)}</div>
+    <div class="code" data-anim="stamp|code" aria-label="${esc(L.code)}">${[...L.code].map((c, i) => `<span style="--i:${i}">${esc(c)}</span>`).join("")}</div>
     <div class="row" style="margin:12px 0 4px">
       <button class="btn primary" data-act="share" data-link="${esc(link)}">Invite friends</button>
       <button class="btn" data-act="copy" data-link="${esc(link)}">Copy link</button>
     </div>
     <p class="note">Send the link (or the code) to 1 to 5 friends. It works on phones.</p>
     <h3 style="margin-top:14px">Players (${n}/${MAX_PLAYERS})</h3>
-    <ul class="plist">${L.players.map((p, i) => `<li><span class="dot ${p.connected ? "" : "off"}"></span><b>${esc(p.name)}</b>${i === S.you ? " (you)" : ""}<span class="tag">${i === 0 ? "host" : S.isHost ? `<button class="btn small ghost" data-act="kick" data-seat="${i}">Remove</button>` : ""}</span></li>`).join("")}</ul>
+    <ul class="plist">${L.players.map((p, i) => `<li data-anim="pop|pl${i}-${ak(p.name)}"><span class="dot ${p.connected ? "" : "off"}"></span><b>${esc(p.name)}</b>${i === S.you ? " (you)" : ""}<span class="tag">${i === 0 ? "host" : S.isHost ? `<button class="btn small ghost" data-act="kick" data-seat="${i}">Remove</button>` : ""}</span></li>`).join("")}</ul>
     ${S.isHost ? `
       <div class="field"><label for="react">Time to react to a card</label>
         <select id="react" data-act="react">${[3, 6, 10, 15].map((s) => `<option value="${s}" ${L.settings.reactSeconds === s ? "selected" : ""}>${s} seconds${s === 6 ? " (recommended)" : ""}</option>`).join("")}</select></div>
@@ -207,7 +305,7 @@ function chipHTML(b, ctx) {
   const o = ctx.opts, picked = ctx.picked?.includes(b.id), moved = ctx.moved?.includes(b.id);
   const pickable = o && o.includes(b.id);
   const cls = ["chip", b.stashed && "stashed", pickable && "pickable", o && !pickable && "dim", moved && "moved", picked && "picked"].filter(Boolean).join(" ");
-  return `<button class="${cls}" ${pickable ? `data-act="pickb" data-b="${b.id}"` : "disabled"} title="${esc(bLabel(b))}${b.stashed ? ", stashed" : ""}"><img src="${bananaImg(b)}" alt="${esc(bLabel(b))}${b.stashed ? " (stashed)" : ""}"></button>`;
+  return `<button class="${cls}" data-bid="${esc(b.id)}" data-owner="${ctx.owner}" data-fkey="b${esc(b.id)}" data-anim="pop|c${ak(b.id)}" ${pickable ? `data-act="pickb" data-b="${b.id}"` : "disabled"} title="${esc(bLabel(b))}${b.stashed ? ", stashed" : ""}"><img src="${bananaImg(b)}" alt="${esc(bLabel(b))}${b.stashed ? " (stashed)" : ""}"></button>`;
 }
 function targetCtx() {
   const o = selOptions(); const v = V();
@@ -222,10 +320,10 @@ function targetCtx() {
 function playerBox(i, tc) {
   const v = V(), p = v.players[i], active = v.active === i, pick = tc.playerOpts?.includes(i);
   const thinking = v.waitingOn.includes(i);
-  return `<div class="pbox ${active ? "active" : ""} ${pick ? "pickable" : ""} ${p.connected ? "" : "off"}" ${pick ? `data-act="pickp" data-p="${i}"` : ""}>
+  return `<div class="pbox ${active ? "active" : ""} ${pick ? "pickable" : ""} ${p.connected ? "" : "off"}" data-who="${i}" data-anim="rise|pb${i}${active ? ` wiggle|turn${turnKey()}` : ""}" ${pick ? `data-act="pickp" data-p="${i}"` : ""}>
     <div class="pname">${active ? `<span class="turn">TURN</span>` : ""}${esc(p.name)}${p.connected ? "" : " (away)"}</div>
     <div class="meta"><span class="handcount"><img src="${IMG("monkey-back")}" alt="">×${p.handCount}</span><span>${p.bananas.length} 🍌</span>${thinking ? `<span class="thinking">choosing…</span>` : ""}</div>
-    <div class="chips">${p.bananas.length ? p.bananas.map((b) => chipHTML(b, { opts: tc.bananaOpts, picked: tc.picked, moved: tc.moved })).join("") : `<span class="empty">no bananas</span>`}</div>
+    <div class="chips">${p.bananas.length ? p.bananas.map((b) => chipHTML(b, { opts: tc.bananaOpts, picked: tc.picked, moved: tc.moved, owner: i })).join("") : `<span class="empty">no bananas</span>`}</div>
   </div>`;
 }
 
@@ -261,40 +359,39 @@ function gameHTML() {
   const pickMe = tc.playerOpts?.includes(S.you);
   const conn = S.isHost ? "" : S.status === "open" ? "" : S.status === "failed" ? "Disconnected" : "Reconnecting…";
   const o = selOptions();
-  const stack = v.stack.length ? `<div class="stack">${v.stack.map((p, i) => `<div class="sc ${i === v.stack.length - 1 ? "top" : ""} ${p.cancelled ? "cancelled" : ""} ${p.uid > S.flashUid && i === v.stack.length - 1 ? "flash" : ""}" data-act="zoom" data-k="${p.k}"><img src="${IMG(p.k)}" alt="${esc(CARD_DEFS[p.k].name)}"><span class="by">${esc(pn(p.by))}</span></div>`).join("")}</div>`
+  const stack = v.stack.length ? `<div class="stack">${v.stack.map((p, i) => `<div class="sc ${i === v.stack.length - 1 ? "top" : ""} ${p.cancelled ? "cancelled" : ""}" data-uid="${p.uid}" data-fkey="s${p.uid}" data-anim="slam|st${p.uid}${p.cancelled ? ` x|cx${p.uid}` : ""}" data-act="zoom" data-k="${p.k}"><img src="${IMG(p.k)}" alt="${esc(CARD_DEFS[p.k].name)}"><span class="by">${esc(pn(p.by))}</span></div>`).join("")}</div>`
     : v.discardTop ? `<img class="discardimg" src="${IMG(v.discardTop)}" alt="Last card played: ${esc(CARD_DEFS[v.discardTop].name)}" data-act="zoom" data-k="${v.discardTop}">` : "";
-  if (v.stack.length) S.flashUid = Math.max(S.flashUid, v.stack.at(-1).uid);
   let buttons = "";
   if (!S.sel) {
-    if (v.phase === "turnStart" && myTurn) buttons = `<button class="btn primary big" data-act="begin">Draw &amp; play</button><button class="btn" data-act="sheet" data-s="special">Special action</button>`;
-    else if (w?.canReact) buttons = `<button class="btn primary" data-act="pass">Let it happen</button>`;
-    else if (v.phase === "play" && myTurn && !v.stack.length && !w && !v.waitingOn.length) buttons = `<button class="btn primary" data-act="end">End my turn</button>`;
+    if (v.phase === "turnStart" && myTurn) buttons = `<button class="btn primary big" data-act="begin" data-anim="pop|b-begin${turnKey()}">Draw &amp; play</button><button class="btn" data-act="sheet" data-s="special" data-anim="pop|b-special${turnKey()}">Special action</button>`;
+    else if (w?.canReact) buttons = `<button class="btn primary" data-act="pass" data-anim="pop|b-pass${w.kind}${v.stack.at(-1)?.uid}">Let it happen</button>`;
+    else if (v.phase === "play" && myTurn && !v.stack.length && !w && !v.waitingOn.length) buttons = `<button class="btn primary" data-act="end" data-anim="pop|b-end${turnKey()}">End my turn</button>`;
   }
   const reactable = new Set(w?.canReact ? v.hand.filter((h) => h.playable && CARD_DEFS[h.k].type === "reaction").map((h) => h.id) : []);
   return `<div class="game">
     <div class="topbar"><span class="title">Bananarchy</span><span class="pill">Room ${esc(S.code)}</span><span class="pill" title="Banana cards left in the pile">🍌 ${v.decks.banana}</span><span class="conn">${conn}</span><span class="spacer"></span>
       <button class="btn small ghost" data-act="sheet" data-s="help">Rules</button><button class="btn small ghost" data-act="leave">Leave</button></div>
-    ${S.sel ? `<div class="banner"><img src="${IMG(S.sel.k)}" alt=""><span class="txt">${esc(CARD_DEFS[S.sel.k].name)}: ${esc(o?.label || "")}</span>${o?.kind === "dir" ? `<button class="btn small" data-act="pickd" data-d="left">⬅ Left</button><button class="btn small" data-act="pickd" data-d="right">Right ➡</button>` : ""}<button class="btn small" data-act="cancel">Cancel</button></div>` : ""}
+    ${S.sel ? `<div class="banner" data-anim="drop|ban${S.sel.cid}"><img src="${IMG(S.sel.k)}" alt=""><span class="txt">${esc(CARD_DEFS[S.sel.k].name)}: ${esc(o?.label || "")}</span>${o?.kind === "dir" ? `<button class="btn small" data-act="pickd" data-d="left">⬅ Left</button><button class="btn small" data-act="pickd" data-d="right">Right ➡</button>` : ""}<button class="btn small" data-act="cancel">Cancel</button></div>` : ""}
     <div class="opps">${opps.map((i) => playerBox(i, tc)).join("")}</div>
     <div class="table">
       <div class="piles">
-        <div class="pile" title="Monkey pile"><img src="${IMG("monkey-back")}" alt="Monkey pile"><span class="n">${v.decks.monkey}</span></div>
-        <div class="pile" title="Banana pile"><img src="${IMG("banana-rotten")}" alt="Banana pile"><span class="n">${v.decks.banana}</span></div>
+        <div class="pile" title="Monkey pile" data-pile="monkey"><img src="${IMG("monkey-back")}" alt="Monkey pile"><span class="n" data-anim="bump|m${v.decks.monkey}">${v.decks.monkey}</span></div>
+        <div class="pile" title="Banana pile" data-pile="banana"><img src="${IMG("banana-rotten")}" alt="Banana pile"><span class="n" data-anim="bump|bp${v.decks.banana}">${v.decks.banana}</span></div>
       </div>
       <div class="center">${stack}
-        <div class="status">${esc(ts.status)}</div><div class="substatus">${esc(ts.sub)}</div>
+        <div class="status" data-anim="pop|st-${ak(ts.status)}">${esc(ts.status)}</div><div class="substatus">${esc(ts.sub)}</div>
         ${ts.timer && w ? `<div class="timer"><i data-ms="${w.msLeft}" data-total="${(w.kind === "yoink" ? 5 : v.settings.reactSeconds) * 1000}"></i></div>` : ""}
         <div class="actions">${buttons}</div>
       </div>
     </div>
-    <div class="ticker" data-act="sheet" data-s="log">${v.log.slice(-3).map((l) => `<div>${esc(l.text)}</div>`).join("")}</div>
-    <div class="mine ${myTurn ? "active" : ""} ${pickMe ? "pbox pickable" : ""}" ${pickMe ? `data-act="pickp" data-p="${S.you}"` : ""}>
+    <div class="ticker" data-act="sheet" data-s="log">${v.log.slice(-3).map((l) => `<div data-anim="slide|lg${l.i}">${esc(l.text)}</div>`).join("")}</div>
+    <div class="mine ${myTurn ? "active" : ""} ${pickMe ? "pbox pickable" : ""}" data-who="${S.you}" data-anim="rise|mine" ${pickMe ? `data-act="pickp" data-p="${S.you}"` : ""}>
       <div class="head"><span class="who">${esc(me.name)} (you)</span>${myTurn ? `<span class="pill" style="background:var(--player);color:#fff;border-color:var(--player)">YOUR TURN</span>` : ""}<span class="spacer" style="flex:1"></span><span class="note">tap a card to read it</span></div>
-      <div class="chips">${me.bananas.length ? me.bananas.map((b) => chipHTML(b, { opts: tc.bananaOpts, picked: tc.picked, moved: tc.moved })).join("") : `<span class="empty">No bananas. Go steal some!</span>`}</div>
+      <div class="chips">${me.bananas.length ? me.bananas.map((b) => chipHTML(b, { opts: tc.bananaOpts, picked: tc.picked, moved: tc.moved, owner: S.you })).join("") : `<span class="empty">No bananas. Go steal some!</span>`}</div>
       <div class="hand">${v.hand.map((h) => {
         const pick = tc.handOpts?.includes(h.id);
         const cls = ["hc", h.playable && !S.sel && "playable", reactable.has(h.id) && "react", pick && "pickable", S.sel?.cid === h.id && "picked"].filter(Boolean).join(" ");
-        return `<button class="${cls}" data-act="${pick ? "pickh" : "card"}" data-c="${h.id}"><img src="${IMG(h.k)}" alt="${esc(CARD_DEFS[h.k].name)}"></button>`;
+        return `<button class="${cls}" data-act="${pick ? "pickh" : "card"}" data-c="${h.id}" data-anim="deal|h${h.id}"><img src="${IMG(h.k)}" alt="${esc(CARD_DEFS[h.k].name)}"></button>`;
       }).join("")}</div>
     </div>
   </div>`;
@@ -304,7 +401,7 @@ function overHTML() {
   const v = V(), o = v.over;
   return `<div class="results">
     <div class="hero" style="padding-top:16px"><div class="crown">👑🍌</div><h1 style="font-size:36px">${esc(o.winners.map((w) => v.players[w].name).join(" & "))} ${o.winners.length > 1 ? "share the crown" : "is Monkey King"}!</h1><p>${esc(o.why)} All hail the mighty leader.</p></div>
-    ${o.ranked.map((i, n) => { const p = v.players[i], sc = p.score; return `<div class="rank ${o.winners.includes(i) ? "win" : ""}">
+    ${o.ranked.map((i, n) => { const p = v.players[i], sc = p.score; return `<div class="rank ${o.winners.includes(i) ? "win" : ""}" data-anim="rise|rk${i}">
       <div class="top"><span class="pos">${n + 1}</span><span class="nm">${esc(p.name)}${i === S.you ? " (you)" : ""}</span><span class="pts">${sc.total}</span></div>
       <div class="parts">${sc.parts.map((x) => `${esc(x.label)} ${x.note ? `(${esc(x.note)})` : (x.pts >= 0 ? "+" : "") + x.pts}`).join(" · ")} · ${sc.cards} banana cards, ${sc.rotten} rotten</div>
       <div class="sc">${p.bananas.map((b) => `<img src="${bananaImg(b)}" alt="${esc(bLabel(b))}">`).join("")}${(p.scoringCards || []).map((k) => `<img src="${IMG(k)}" alt="${esc(CARD_DEFS[k].name)}" style="width:60px">`).join("")}</div>
@@ -317,6 +414,13 @@ function overHTML() {
 
 // ---------- sheets ----------
 function sheetHTML() {
+  const html = sheetInner();
+  if (!html) return "";
+  const v = V(), pr = v && !v.over ? v.prompts[0] : null;
+  const key = pr ? "p" + pr.id : S.detail ? "d" + S.detail : "s" + S.sheet + (S.sheet === "zoom" ? S.zoomK : "");
+  return html.replace('<div class="scrim"', `<div class="scrim" data-anim="sheetup|${ak(key)}"`);
+}
+function sheetInner() {
   const v = V();
   // A pending choice always wins.
   const pr = v && !v.over ? v.prompts[0] : null;
@@ -388,7 +492,7 @@ function helpHTML() {
 // ---------- timers ----------
 function updateTimers() {
   const el = performance.now() - S.receivedAt;
-  document.querySelectorAll(".timer i").forEach((i) => { const left = Math.max(0, +i.dataset.ms - el); i.style.transform = `scaleX(${left / +i.dataset.total})`; });
+  document.querySelectorAll(".timer i").forEach((i) => { const left = Math.max(0, +i.dataset.ms - el); i.style.transform = `scaleX(${left / +i.dataset.total})`; i.parentElement.classList.toggle("hurry", left > 0 && left < 1500); });
   document.querySelectorAll("[data-countdown]").forEach((b) => { b.textContent = Math.ceil(Math.max(0, +b.dataset.countdown - el) / 1000); });
 }
 setInterval(updateTimers, 100);

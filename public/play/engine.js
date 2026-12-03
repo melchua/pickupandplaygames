@@ -675,7 +675,7 @@ export function viewFor(s, pi) {
     hand,
     decks: { monkey: s.monkeyDeck.length, monkeyDiscard: s.monkeyDiscard.length, banana: s.bananaDeck.length, bananaDiscard: s.bananaDiscard.length },
     discardTop: s.monkeyDiscard.length ? s.cards[s.monkeyDiscard[s.monkeyDiscard.length - 1]] : null,
-    stack: s.stack.map((p) => ({ uid: p.uid, k: s.cards[p.card], by: p.by, cancelled: !!p.cancelled, on: p.on, targets: p.targets, victims: victims(s, p) })),
+    stack: s.stack.map((p) => ({ uid: p.uid, card: p.card, k: s.cards[p.card], by: p.by, cancelled: !!p.cancelled, on: p.on, targets: p.targets, victims: victims(s, p) })),
     window: w ? { kind: w.kind, msLeft: Math.max(0, w.deadline - s.now), canReact: w.eligible.includes(pi) && !w.passed.includes(pi), passed: w.passed.includes(pi), moved: w.moved } : null,
     waitingOn: s.prompts.map((p) => p.pid),
     prompts: myPrompts,
