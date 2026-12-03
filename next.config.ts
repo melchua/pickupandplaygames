@@ -3,8 +3,8 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   async rewrites() {
     return [
-      // Bananarchy Online (the banana-grabbing arcade game) is a self-contained static page in public/online.
-      { source: "/online", destination: "/online/index.html" },
+      // Bananarchy Smash (the banana-grabbing arcade game) is a self-contained static page in public/smash.
+      { source: "/smash", destination: "/smash/index.html" },
     ];
   },
   async redirects() {
