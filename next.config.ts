@@ -1,9 +1,13 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  // The online game is a static app in public/play (no build step); serve it at /play.
   async rewrites() {
-    return [{ source: "/play", destination: "/play/index.html" }];
+    return [
+      // Bananarchy Online (the banana-grabbing arcade game) is a self-contained static page in public/online.
+      { source: "/online", destination: "/online/index.html" },
+      // The Bananarchy card game, played online with friends, is a static app in public/play (no build step).
+      { source: "/play", destination: "/play/index.html" },
+    ];
   },
   async redirects() {
     return [
