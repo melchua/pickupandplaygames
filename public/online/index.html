@@ -3,15 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<base href="/gorilla-attack/">
+<base href="/online/">
 <meta name="description" content="Grab bananas, dodge the gorilla's fist and be crowned Monkey King. A free browser game from the world of Bananarchy.">
-<meta property="og:title" content="Surprise Gorilla Attack">
+<meta property="og:title" content="Bananarchy Online">
 <meta property="og:description" content="Grab bananas, dodge the gorilla's fist and be crowned Monkey King.">
-<meta property="og:image" content="https://pickupandplaygames.com/gorilla-attack/gorilla-card.png">
+<meta property="og:image" content="https://pickupandplaygames.com/online/gorilla-card.png">
 <link rel="icon" href="/fav.png">
 <style>:root{padding:env(safe-area-inset-top,0px) 0 env(safe-area-inset-bottom,0px);box-sizing:border-box}body{margin:0}img{max-width:100%}[hidden]{display:none!important}</style>
-<script>window.SGA_API = "/api/gorilla-scores";</script>
-<title>Surprise Gorilla Attack</title>
+<script>window.SGA_API = "/api/online-scores";</script>
+<title>Bananarchy Online</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bangers&family=Baloo+2:wght@500;700;800&display=swap">
 <style>
 /* Layout: one-screen comic panel. Scoreboard strip on top, barrel grid in the middle, trick button below.
@@ -210,7 +210,7 @@ body{background:var(--jungle-deep);color:var(--cream);font-family:var(--body);fo
 <body>
 <div id="app">
   <div class="top">
-    <div class="logo">Surprise Gorilla Attack!<small>A Bananarchy prototype</small></div>
+    <div class="logo">Bananarchy Online<small>Prototype</small></div>
     <button class="iconbtn" id="mute" type="button" aria-pressed="false">Sound on</button>
     <div class="round" id="round">Round 1 of 3</div>
     <div class="timer" id="timer" aria-label="Seconds left">60</div>
@@ -227,7 +227,7 @@ body{background:var(--jungle-deep);color:var(--cream);font-family:var(--body);fo
         <div class="hero">
           <img src="gorilla-card.png" alt="The gorilla from the Surprise Gorilla Attack card">
           <div>
-            <h1>Surprise Gorilla Attack!</h1>
+            <h1>Bananarchy Online</h1>
             <p>Grab bananas. Dodge the fist. Be crowned Monkey King.</p>
           </div>
         </div>
@@ -738,15 +738,15 @@ function endRound(){
   $('next').hidden = final; $('again').hidden = !final; $('copy').hidden = !final; $('swap').hidden = !final; $('copy').textContent = 'Copy result';
   if (final){
     const w = youWin ? G.monkeys[0] : r[0];
-    king.innerHTML = `<div class="kc-av">${CROWN}${monkeySVG(w.c)}</div><div><div class="kc-t">Monkey King</div><div class="kc-n">${youWin ? 'You, as ' + w.c.name : w.c.name}</div><div class="kc-s">${pl(T(w))} stashed</div><div class="kc-f">Bananarchy · Surprise Gorilla Attack</div></div>`;
+    king.innerHTML = `<div class="kc-av">${CROWN}${monkeySVG(w.c)}</div><div><div class="kc-t">Monkey King</div><div class="kc-n">${youWin ? 'You, as ' + w.c.name : w.c.name}</div><div class="kc-s">${pl(T(w))} stashed</div><div class="kc-f">Bananarchy Online</div></div>`;
     const prev = best(); if (you > prev) saveBest(you);
     const nowT = Date.now(), pn = ($('pname').value || '').trim().slice(0,12) || 'Monkey';
     renderBoard(addBoard({n: pn, s: you, c: G.monkeys[0].c.name, t: nowT}), nowT);
     if (API){ const match = M, k = diffKey;
       apiSubmit({name: pn, score: you, mode: k, monkey: G.monkeys[0].c.name}).then(j => { if (M === match && !$('end').hidden) renderBoard(fromApi(j), j.t, 'Top scores, all players (' + DIFFS[k].name + ')', '', 10); }).catch(() => {}); }
     bl.textContent = you > prev ? 'New best score on ' + D().name + ': ' + pl(you) + '!' : 'Your score: ' + you + '. Your best: ' + prev + '.';
-    M.share = youWin ? 'I was crowned Monkey King in Surprise Gorilla Attack with ' + pl(you) + '. Hail to the chief! #Bananarchy'
-      : 'I stashed ' + pl(you) + ' in Surprise Gorilla Attack, but ' + r[0].c.name + ' took the crown. #Bananarchy';
+    M.share = youWin ? 'I was crowned Monkey King in Bananarchy Online with ' + pl(you) + '. Hail to the chief! #Bananarchy'
+      : 'I stashed ' + pl(you) + ' in Bananarchy Online, but ' + r[0].c.name + ' took the crown. #Bananarchy';
   }
   $('end').hidden = false; beep(youWin?660:220,.5,'triangle',.07,youWin?600:-100);
 }

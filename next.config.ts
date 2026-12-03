@@ -3,8 +3,8 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   async rewrites() {
     return [
-      // Surprise Gorilla Attack is a self-contained static game in public/gorilla-attack.
-      { source: "/gorilla-attack", destination: "/gorilla-attack/index.html" },
+      // Bananarchy Online (the banana-grabbing arcade game) is a self-contained static page in public/online.
+      { source: "/online", destination: "/online/index.html" },
     ];
   },
   async redirects() {

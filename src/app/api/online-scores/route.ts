@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-// Shared leaderboard for the Surprise Gorilla Attack game in public/gorilla-attack.
+// Shared leaderboard for the Bananarchy Online arcade game in public/online.
 // Scores live in an Upstash Redis database (added from the Vercel dashboard), one
 // sorted set per difficulty. Until the database is connected this route answers 503
 // and the game falls back to its on-device leaderboard.
