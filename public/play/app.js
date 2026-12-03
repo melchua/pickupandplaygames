@@ -1,6 +1,7 @@
 // Bananarchy online: screens and input. Talks to the host through net.js; never changes game state itself.
 import { CARD_DEFS, TARGETS } from "./engine.js";
 import { Host, Client, newCode, MAX_PLAYERS } from "./net.js";
+import { play, soundOn, setSound } from "./sfx.js";
 
 const $app = document.getElementById("app");
 const $toast = document.getElementById("toast");
@@ -55,6 +56,10 @@ function onMessage(m) {
       else if (l.fx === "cancel") splash((l.text.match(/cancelled by (.+?)!?$/)?.[1] || "Denied") + "!", true);
       else if (l.fx === "slip") splash("Slipped!", true);
     }
+    // a choice or a chance to react needs your attention
+    const v = m.view;
+    if (prev && v.prompts[0] && v.prompts[0].id !== prev.prompts?.[0]?.id) play("ding");
+    else if (prev && v.window?.canReact && !(prev.window?.canReact && prev.window.kind === v.window.kind)) play("ding");
   }
 }
 function onStatus(st, msg) {
@@ -159,7 +164,11 @@ function motion(before) {
     for (const tok of el.dataset.anim.split(" ")) {
       live.add(tok);
       let rec = seen.get(tok);
-      if (!rec) { const fx = tok.split("|")[0]; const n = (counts[fx] = (counts[fx] ?? -1) + 1); rec = { t: now, d: (STAGGER[fx] || 0) * n }; seen.set(tok, rec); }
+      if (!rec) {
+        const fx = tok.split("|")[0]; const n = (counts[fx] = (counts[fx] ?? -1) + 1); rec = { t: now, d: (STAGGER[fx] || 0) * n }; seen.set(tok, rec);
+        if (fx === "deal" && n < 6) play("deal", rec.d / 1000);
+        else if (tok.startsWith("pop|pl") || (fx === "fan" && n < 5)) play("pop", rec.d / 1000);
+      }
       if (!hit && now - rec.t < rec.d + 800) hit = [tok.split("|")[0], rec];
     }
     if (hit && !still) { el.classList.add("in", hit[0]); el.style.animationDelay = `${Math.round(hit[1].d - (now - hit[1].t))}ms`; }
@@ -170,20 +179,21 @@ function motion(before) {
   // bananas: fly between players, fly in from the pile, poof when they leave the game
   document.querySelectorAll("[data-bid]").forEach((el) => {
     const o = before.b.get(el.dataset.bid), img = el.querySelector("img");
-    if (o && o.o !== el.dataset.owner) fly(el, img, o.r, { arc: 70, spin: 360 });
-    else if (!o && pile) fly(el, img, pile, { arc: 50, spin: 180 });
+    if (o && o.o !== el.dataset.owner) fly(el, img, o.r, { arc: 70, spin: 360, sound: "whoosh" });
+    else if (!o && pile) fly(el, img, pile, { arc: 50, spin: 180, sound: "pop", soundAtEnd: true });
   });
-  for (const [id, o] of before.b) if (!document.querySelector(`[data-bid="${CSS.escape(id)}"]`)) poof(o);
+  for (const [id, o] of before.b) if (!document.querySelector(`[data-bid="${CSS.escape(id)}"]`)) { poof(o); play("splat"); }
   // a newly played card flies from the hand (or the player's box) onto the table
   const top = v.stack.at(-1), topEl = document.querySelector(".stack .sc.top");
   if (top && topEl && String(top.uid) !== before.top) {
     const from = top.by === S.you ? before.hand.get(String(top.card)) : before.who.get(String(top.by));
-    if (from) { topEl.classList.remove("in", "slam"); fly(topEl, topEl.querySelector("img"), from, { arc: 40, spin: -20, land: true }); }
+    if (!from) play("slap");
+    if (from) { topEl.classList.remove("in", "slam"); fly(topEl, topEl.querySelector("img"), from, { arc: 40, spin: -20, land: true, sound: "slap", soundAtEnd: true }); }
   }
   hideFlying();
 }
 function hideFlying() { for (const k of flying) document.querySelectorAll(`[data-fkey="${CSS.escape(k)}"]`).forEach((e) => { e.style.visibility = "hidden"; }); }
-function fly(el, img, from, { arc = 60, spin = 0, land = false } = {}) {
+function fly(el, img, from, { arc = 60, spin = 0, land = false, sound = "", soundAtEnd = false } = {}) {
   const to = img.getBoundingClientRect(); if (!to.width || !from.width) return;
   const key = el.dataset.fkey; if (!key || flying.has(key)) return;
   const f = img.cloneNode(); f.className = "flyer"; f.removeAttribute("style");
@@ -192,6 +202,7 @@ function fly(el, img, from, { arc = 60, spin = 0, land = false } = {}) {
   flying.add(key); el.style.visibility = "hidden";
   const dx = from.left - to.left, dy = from.top - to.top, sc = from.width / to.width;
   const dist = Math.hypot(dx, dy), ms = Math.min(850, 380 + dist * 0.9);
+  if (sound) play(sound, soundAtEnd ? (ms * (land ? 0.85 : 0.9)) / 1000 : 0);
   const frames = [
     { transform: `translate(${dx}px,${dy}px) scale(${sc})`, offset: 0 },
     { transform: `translate(${dx / 2}px,${dy / 2 - arc}px) scale(${Math.max(sc, 1) * 1.35}) rotate(${spin / 2}deg)`, offset: 0.5 },
@@ -215,6 +226,7 @@ function splash(text, pink = false) {
   const d = document.createElement("div"); d.className = "splash" + (pink ? " pink" : ""); d.setAttribute("aria-hidden", "true");
   const b = document.createElement("b"); b.textContent = text; d.appendChild(b); document.body.appendChild(d);
   setTimeout(() => d.remove(), 1400);
+  play(pink ? "denied" : "turn");
 }
 function rain() {
   if (reduced()) return;
@@ -222,6 +234,7 @@ function rain() {
   const kinds = ["banana-1", "banana-1", "banana-2", "banana-3", "banana-1", "banana-2"];
   r.innerHTML = Array.from({ length: 28 }, (_, i) => `<img src="${IMG(kinds[i % kinds.length])}" alt="" style="left:${Math.random() * 96}%;animation-duration:${2.4 + Math.random() * 2.6}s;animation-delay:${Math.random() * 1.8}s;--spin:${(Math.random() < 0.5 ? -1 : 1) * (180 + Math.random() * 540)}deg">`).join("");
   document.body.appendChild(r); setTimeout(() => r.remove(), 7500);
+  play("win");
 }
 
 // ---------- rendering ----------
@@ -265,7 +278,7 @@ function homeHTML() {
       <p class="or">or join a friend</p>
       <div class="row"><input id="code" class="field" style="flex:1;font:inherit;font-size:17px;padding:10px 12px;border:2px solid var(--ink);border-radius:10px;margin:0;text-transform:uppercase" placeholder="Room code" maxlength="6"><button class="btn" data-act="join">Join</button></div>`}
     <p class="note" style="margin-top:14px">No accounts. The person who creates the room keeps the page open while you play, because their browser runs the game.</p>
-    <button class="linkish" data-act="help">How to play</button>
+    <div class="row split"><button class="linkish" data-act="help">How to play</button><button class="linkish" data-act="sound">${soundOn() ? "🔊 Sound on" : "🔇 Sound off"}</button></div>
   </div>`;
 }
 function joiningHTML() {
@@ -370,7 +383,7 @@ function gameHTML() {
   const reactable = new Set(w?.canReact ? v.hand.filter((h) => h.playable && CARD_DEFS[h.k].type === "reaction").map((h) => h.id) : []);
   return `<div class="game">
     <div class="topbar"><span class="title">Bananarchy</span><span class="pill">Room ${esc(S.code)}</span><span class="pill" title="Banana cards left in the pile">🍌 ${v.decks.banana}</span><span class="conn">${conn}</span><span class="spacer"></span>
-      <button class="btn small ghost" data-act="sheet" data-s="help">Rules</button><button class="btn small ghost" data-act="leave">Leave</button></div>
+      <button class="btn small ghost" data-act="sound" aria-label="${soundOn() ? "Mute sounds" : "Turn sounds on"}" title="${soundOn() ? "Mute" : "Sound on"}">${soundOn() ? "🔊" : "🔇"}</button><button class="btn small ghost" data-act="sheet" data-s="help">Rules</button><button class="btn small ghost" data-act="leave">Leave</button></div>
     ${S.sel ? `<div class="banner" data-anim="drop|ban${S.sel.cid}"><img src="${IMG(S.sel.k)}" alt=""><span class="txt">${esc(CARD_DEFS[S.sel.k].name)}: ${esc(o?.label || "")}</span>${o?.kind === "dir" ? `<button class="btn small" data-act="pickd" data-d="left">⬅ Left</button><button class="btn small" data-act="pickd" data-d="right">Right ➡</button>` : ""}<button class="btn small" data-act="cancel">Cancel</button></div>` : ""}
     <div class="opps">${opps.map((i) => playerBox(i, tc)).join("")}</div>
     <div class="table">
@@ -492,7 +505,8 @@ function helpHTML() {
 // ---------- timers ----------
 function updateTimers() {
   const el = performance.now() - S.receivedAt;
-  document.querySelectorAll(".timer i").forEach((i) => { const left = Math.max(0, +i.dataset.ms - el); i.style.transform = `scaleX(${left / +i.dataset.total})`; i.parentElement.classList.toggle("hurry", left > 0 && left < 1500); });
+  document.querySelectorAll(".timer i").forEach((i) => { const left = Math.max(0, +i.dataset.ms - el); i.style.transform = `scaleX(${left / +i.dataset.total})`; const hurry = left > 0 && left < 1500; i.parentElement.classList.toggle("hurry", hurry);
+    if (hurry && performance.now() - (S.tickAt || 0) > 320) { S.tickAt = performance.now(); play("tick"); } });
   document.querySelectorAll("[data-countdown]").forEach((b) => { b.textContent = Math.ceil(Math.max(0, +b.dataset.countdown - el) / 1000); });
 }
 setInterval(updateTimers, 100);
@@ -503,7 +517,9 @@ $app.addEventListener("click", (e) => {
   if (!t) return;
   if (t.dataset.act === "close" && e.target.closest("[data-stop]") && !e.target.closest("button")) return; // clicks inside a sheet
   const a = t.dataset.act;
+  if (t.tagName === "BUTTON" && a !== "sound") play("tap");
   switch (a) {
+    case "sound": setSound(!soundOn()); return render();
     case "create": return createRoom();
     case "join": return joinRoom();
     case "leave": return leave();
