@@ -38,6 +38,10 @@ This is where the printed rulebook's QR codes land, via the `/rules-qr` redirect
 - The FAQ uses native `details`/`summary` and is mirrored in `FAQPage` JSON-LD alongside a `VideoObject`.
 - The page sets its own `openGraph`, which replaces the layout's block entirely, so it repeats `siteName`, `url`, and `images`. It also sets a canonical of `/how-to-play` so UTM URLs are not indexed.
 
+### Online game (`public/play/`)
+
+A static, no-build web app served at `/play` (rewrite in `next.config.ts`). `engine.js` is the whole rules engine (pure JS, also runs in Node), `net.js` runs rooms: the room creator's browser is the host and runs the engine, other players connect peer-to-peer through PeerJS (vendored in `vendor/`, uses the free PeerJS signalling cloud). `app.js` is the UI. Card art is in `cards/` (webp, from the Dropbox base-game PNGs). Test locally with `?net=local` (BroadcastChannel between tabs of one browser) and `?deck=N` on the host for a short game. ESLint covers these files; keep them clean.
+
 ### Styling: Tailwind v4, tokens in CSS, not in `tailwind.config.ts`
 
 - Tailwind v4 runs through `@tailwindcss/postcss`. All design tokens (colours, radii, breakpoints, font variables) are declared in `@theme` blocks in `src/app/globals.css`. There is no `tailwind.config.ts` on purpose; add tokens to the CSS. The live banana colour is `#ffc627` (the PRD's `#FFE85D` is outdated).
