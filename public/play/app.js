@@ -1,11 +1,22 @@
 // Bananarchy online: screens and input. Talks to the host through net.js; never changes game state itself.
-import { CARD_DEFS, TARGETS } from "./engine.js";
+import { compileRules, OFFICIAL_RULES } from "./engine.js";
+import { cardSvg } from "./cardart.js";
 import { Host, Client, newCode, MAX_PLAYERS } from "./net.js";
 import { play, soundOn, setSound } from "./sfx.js";
 
 const $app = document.getElementById("app");
 const $toast = document.getElementById("toast");
-const IMG = (k) => `/play/cards/${k}.webp`;
+// Card rules in use: the official ones, or the host's draft from the card editor (sent in the lobby).
+const OFFICIAL = compileRules(OFFICIAL_RULES);
+let R = OFFICIAL, rulesJSON = "";
+function applyRules(raw) {
+  const j = raw ? JSON.stringify(raw) : "";
+  if (j === rulesJSON) return;
+  try { R = raw ? compileRules(raw) : OFFICIAL; rulesJSON = j; } catch (e) { toast("These house rules have a problem: " + e.message); }
+}
+const HOUSE_KEY = "bn-house-rules";
+function hoapplyRules() { try { const h = JSON.parse(localStorage.getItem(HOUSE_KEY) || "null"); return h?.on && h.rules ? h : null; } catch { return null; } }
+const IMG = (k) => { const d = R.defs[k]; return d && !d.art ? cardSvg(d) : `/play/cards/${d?.art || k}.webp`; };
 const bananaImg = (b) => IMG(b.rotten ? "banana-rotten" : "banana-" + b.v);
 const esc = (x) => String(x ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const store = {
@@ -41,6 +52,7 @@ function send(a) { S.net?.send({ t: "act", a }); }
 function onMessage(m) {
   if (!m) return;
   if (m.t === "err") { toast(m.msg); if (m.fatal) { S.statusMsg = m.msg; S.status = "failed"; render(); } return; }
+  if (m.lobby) applyRules(m.lobby.rules);
   if (m.t === "lobby") { S.lobby = m.lobby; S.you = m.you; S.view = null; S.sel = null; S.screen = "lobby"; render(); return; }
   if (m.t === "view") {
     const prev = S.view; S.lobby = m.lobby; S.view = m.view; S.you = m.view.you; S.receivedAt = performance.now(); S.screen = m.view.over ? "over" : "game";
@@ -72,7 +84,7 @@ function createRoom() {
   if (!saveName()) return;
   const code = newCode(); S.code = code; S.isHost = true;
   history.replaceState(null, "", `?room=${code}${netQuery}`);
-  S.net = new Host(code, S.name, tokenFor(code), onMessage, onStatus);
+  S.net = new Host(code, S.name, tokenFor(code), onMessage, onStatus, { rules: hoapplyRules()?.rules || null });
   S.net.broadcast(true);
 }
 function joinRoom() {
@@ -121,7 +133,7 @@ function selOptions() {
 function startPlay(cid) {
   const h = V().hand.find((x) => x.id === cid); if (!h?.playable) return;
   S.detail = null;
-  const steps = TARGETS[h.k] || [];
+  const steps = R.targets[h.k] || [];
   if (!steps.length) { send({ type: "play", card: cid, targets: {} }); render(); return; }
   S.sel = { cid, k: h.k, steps, i: 0, t: {} };
   advanceSel(); render();
@@ -267,6 +279,7 @@ function homeHTML() {
     <p>The card game where you never wait your turn. 2 to 6 players, about 30 minutes.</p>
     <div class="cardstrip">${["steal", "yoink", "gorilla", "smash", "denied"].map((k, i) => `<img src="${IMG(k)}" alt="" style="--r:${(i - 2) * 5}deg" data-anim="fan|strip${i}">`).join("")}</div>
   </div>
+  ${hoapplyRules() ? `<div class="panel house" data-anim="rise|house"><b>Your draft card rules are on.</b> Rooms you create here use them. <a href="/play/admin">Edit</a> · <button class="linkish" data-act="houseoff">Turn off</button></div>` : ""}
   <div class="panel" data-anim="rise|home-panel">
     <div class="field"><label for="name">Your monkey name</label><input id="name" maxlength="16" autocomplete="nickname" placeholder="e.g. Capuchin Mel" value="${esc(S.name)}"></div>
     ${joining ? `
@@ -302,6 +315,7 @@ function lobbyHTML() {
       <button class="btn" data-act="copy" data-link="${esc(link)}">Copy link</button>
     </div>
     <p class="note">Send the link (or the code) to 1 to 5 friends. It works on phones.</p>
+    ${L.rules ? `<p class="note house"><b>House rules:</b> this room plays with ${esc(L.rulesName || "draft card rules")} from the card editor.</p>` : ""}
     <h3 style="margin-top:14px">Players (${n}/${MAX_PLAYERS})</h3>
     <ul class="plist">${L.players.map((p, i) => `<li data-anim="pop|pl${i}-${ak(p.name)}"><span class="dot ${p.connected ? "" : "off"}"></span><b>${esc(p.name)}</b>${i === S.you ? " (you)" : ""}<span class="tag">${i === 0 ? "host" : S.isHost ? `<button class="btn small ghost" data-act="kick" data-seat="${i}">Remove</button>` : ""}</span></li>`).join("")}</ul>
     ${S.isHost ? `
@@ -348,9 +362,9 @@ function tableStatus() {
   }
   if (w?.kind === "yoink") return { status: "Bananas changed hands!", sub: w.canReact ? "Got a Yoink? Now's the time." : "Anyone with a Yoink can grab one…", timer: true };
   if (top) {
-    const d = CARD_DEFS[top.k];
+    const d = R.defs[top.k];
     let txt = `${pn(top.by)} played ${d.name}`;
-    if (d.type === "reaction" && top.on) { const t = v.stack.find((x) => x.uid === top.on); if (t) txt += ` on ${CARD_DEFS[t.k].name}`; }
+    if (d.type === "reaction" && top.on) { const t = v.stack.find((x) => x.uid === top.on); if (t) txt += ` on ${R.defs[t.k].name}`; }
     const tb = top.targets || {}, bits = [];
     if (tb.banana) { const f = bananaById(tb.banana); if (f) bits.push(`${pnPoss(f.owner)} ${bLabel(f.b)} banana`); }
     if (tb.banana2) { const f = bananaById(tb.banana2); if (f) bits.push(`${pnPoss(f.owner)} ${bLabel(f.b)} banana`); }
@@ -372,19 +386,19 @@ function gameHTML() {
   const pickMe = tc.playerOpts?.includes(S.you);
   const conn = S.isHost ? "" : S.status === "open" ? "" : S.status === "failed" ? "Disconnected" : "Reconnecting…";
   const o = selOptions();
-  const stack = v.stack.length ? `<div class="stack">${v.stack.map((p, i) => `<div class="sc ${i === v.stack.length - 1 ? "top" : ""} ${p.cancelled ? "cancelled" : ""}" data-uid="${p.uid}" data-fkey="s${p.uid}" data-anim="slam|st${p.uid}${p.cancelled ? ` x|cx${p.uid}` : ""}" data-act="zoom" data-k="${p.k}"><img src="${IMG(p.k)}" alt="${esc(CARD_DEFS[p.k].name)}"><span class="by">${esc(pn(p.by))}</span></div>`).join("")}</div>`
-    : v.discardTop ? `<img class="discardimg" src="${IMG(v.discardTop)}" alt="Last card played: ${esc(CARD_DEFS[v.discardTop].name)}" data-act="zoom" data-k="${v.discardTop}">` : "";
+  const stack = v.stack.length ? `<div class="stack">${v.stack.map((p, i) => `<div class="sc ${i === v.stack.length - 1 ? "top" : ""} ${p.cancelled ? "cancelled" : ""}" data-uid="${p.uid}" data-fkey="s${p.uid}" data-anim="slam|st${p.uid}${p.cancelled ? ` x|cx${p.uid}` : ""}" data-act="zoom" data-k="${p.k}"><img src="${IMG(p.k)}" alt="${esc(R.defs[p.k].name)}"><span class="by">${esc(pn(p.by))}</span></div>`).join("")}</div>`
+    : v.discardTop ? `<img class="discardimg" src="${IMG(v.discardTop)}" alt="Last card played: ${esc(R.defs[v.discardTop].name)}" data-act="zoom" data-k="${v.discardTop}">` : "";
   let buttons = "";
   if (!S.sel) {
     if (v.phase === "turnStart" && myTurn) buttons = `<button class="btn primary big" data-act="begin" data-anim="pop|b-begin${turnKey()}">Draw &amp; play</button><button class="btn" data-act="sheet" data-s="special" data-anim="pop|b-special${turnKey()}">Special action</button>`;
     else if (w?.canReact) buttons = `<button class="btn primary" data-act="pass" data-anim="pop|b-pass${w.kind}${v.stack.at(-1)?.uid}">Let it happen</button>`;
     else if (v.phase === "play" && myTurn && !v.stack.length && !w && !v.waitingOn.length) buttons = `<button class="btn primary" data-act="end" data-anim="pop|b-end${turnKey()}">End my turn</button>`;
   }
-  const reactable = new Set(w?.canReact ? v.hand.filter((h) => h.playable && CARD_DEFS[h.k].type === "reaction").map((h) => h.id) : []);
+  const reactable = new Set(w?.canReact ? v.hand.filter((h) => h.playable && R.defs[h.k].type === "reaction").map((h) => h.id) : []);
   return `<div class="game">
     <div class="topbar"><span class="title">Bananarchy</span><span class="pill">Room ${esc(S.code)}</span><span class="pill" title="Banana cards left in the pile">🍌 ${v.decks.banana}</span><span class="conn">${conn}</span><span class="spacer"></span>
       <button class="btn small ghost" data-act="sound" aria-label="${soundOn() ? "Mute sounds" : "Turn sounds on"}" title="${soundOn() ? "Mute" : "Sound on"}">${soundOn() ? "🔊" : "🔇"}</button><button class="btn small ghost" data-act="sheet" data-s="help">Rules</button><button class="btn small ghost" data-act="leave">Leave</button></div>
-    ${S.sel ? `<div class="banner" data-anim="drop|ban${S.sel.cid}"><img src="${IMG(S.sel.k)}" alt=""><span class="txt">${esc(CARD_DEFS[S.sel.k].name)}: ${esc(o?.label || "")}</span>${o?.kind === "dir" ? `<button class="btn small" data-act="pickd" data-d="left">⬅ Left</button><button class="btn small" data-act="pickd" data-d="right">Right ➡</button>` : ""}<button class="btn small" data-act="cancel">Cancel</button></div>` : ""}
+    ${S.sel ? `<div class="banner" data-anim="drop|ban${S.sel.cid}"><img src="${IMG(S.sel.k)}" alt=""><span class="txt">${esc(R.defs[S.sel.k].name)}: ${esc(o?.label || "")}</span>${o?.kind === "dir" ? `<button class="btn small" data-act="pickd" data-d="left">⬅ Left</button><button class="btn small" data-act="pickd" data-d="right">Right ➡</button>` : ""}<button class="btn small" data-act="cancel">Cancel</button></div>` : ""}
     <div class="opps">${opps.map((i) => playerBox(i, tc)).join("")}</div>
     <div class="table">
       <div class="piles">
@@ -404,7 +418,7 @@ function gameHTML() {
       <div class="hand">${v.hand.map((h) => {
         const pick = tc.handOpts?.includes(h.id);
         const cls = ["hc", h.playable && !S.sel && "playable", reactable.has(h.id) && "react", pick && "pickable", S.sel?.cid === h.id && "picked"].filter(Boolean).join(" ");
-        return `<button class="${cls}" data-act="${pick ? "pickh" : "card"}" data-c="${h.id}" data-anim="deal|h${h.id}"><img src="${IMG(h.k)}" alt="${esc(CARD_DEFS[h.k].name)}"></button>`;
+        return `<button class="${cls}" data-act="${pick ? "pickh" : "card"}" data-c="${h.id}" data-anim="deal|h${h.id}"><img src="${IMG(h.k)}" alt="${esc(R.defs[h.k].name)}"></button>`;
       }).join("")}</div>
     </div>
   </div>`;
@@ -417,7 +431,7 @@ function overHTML() {
     ${o.ranked.map((i, n) => { const p = v.players[i], sc = p.score; return `<div class="rank ${o.winners.includes(i) ? "win" : ""}" data-anim="rise|rk${i}">
       <div class="top"><span class="pos">${n + 1}</span><span class="nm">${esc(p.name)}${i === S.you ? " (you)" : ""}</span><span class="pts">${sc.total}</span></div>
       <div class="parts">${sc.parts.map((x) => `${esc(x.label)} ${x.note ? `(${esc(x.note)})` : (x.pts >= 0 ? "+" : "") + x.pts}`).join(" · ")} · ${sc.cards} banana cards, ${sc.rotten} rotten</div>
-      <div class="sc">${p.bananas.map((b) => `<img src="${bananaImg(b)}" alt="${esc(bLabel(b))}">`).join("")}${(p.scoringCards || []).map((k) => `<img src="${IMG(k)}" alt="${esc(CARD_DEFS[k].name)}" style="width:60px">`).join("")}</div>
+      <div class="sc">${p.bananas.map((b) => `<img src="${bananaImg(b)}" alt="${esc(bLabel(b))}">`).join("")}${(p.scoringCards || []).map((k) => `<img src="${IMG(k)}" alt="${esc(R.defs[k].name)}" style="width:60px">`).join("")}</div>
     </div>`; }).join("")}
     <div class="row" style="justify-content:center;margin:16px 0 30px">
       ${S.isHost ? `<button class="btn primary big" data-act="again">Play again</button>` : `<p class="note">Waiting for the host to start another round…</p>`}
@@ -440,14 +454,14 @@ function sheetInner() {
   if (pr) return promptHTML(pr);
   if (S.detail && v) {
     const h = v.hand.find((x) => x.id === S.detail); if (!h) return "";
-    const d = CARD_DEFS[h.k];
+    const d = R.defs[h.k];
     return `<div class="scrim" data-act="close"><div class="sheet" data-stop>
       <img class="bigcard" src="${IMG(h.k)}" alt="${esc(d.name)}: ${esc(d.text)}">
       <p class="why">${h.playable ? "" : esc(whyNot(h))}</p>
       <div class="row" style="justify-content:center">${h.playable ? `<button class="btn primary big" data-act="play" data-c="${h.id}">Play ${esc(d.name)}</button>` : ""}<button class="btn" data-act="close">Close</button></div>
     </div></div>`;
   }
-  if (S.sheet === "zoom") return `<div class="scrim" data-act="close"><div class="sheet" data-stop><img class="bigcard" src="${IMG(S.zoomK)}" alt="${esc(CARD_DEFS[S.zoomK]?.name)}"><div class="row" style="justify-content:center"><button class="btn" data-act="close">Close</button></div></div></div>`;
+  if (S.sheet === "zoom") return `<div class="scrim" data-act="close"><div class="sheet" data-stop><img class="bigcard" src="${IMG(S.zoomK)}" alt="${esc(R.defs[S.zoomK]?.name)}"><div class="row" style="justify-content:center"><button class="btn" data-act="close">Close</button></div></div></div>`;
   if (S.sheet === "log" && v) return `<div class="scrim" data-act="close"><div class="sheet" data-stop><h3>What happened</h3><ul class="log">${[...v.log].reverse().map((l) => `<li>${esc(l.text)}</li>`).join("")}</ul><div class="row" style="justify-content:center;margin-top:10px"><button class="btn" data-act="close">Close</button></div></div></div>`;
   if (S.sheet === "help") return helpHTML();
   if (S.sheet === "special" && v) {
@@ -457,7 +471,7 @@ function sheetInner() {
       <h3 style="font-size:19px;margin-top:12px">Stash a banana</h3><p class="note">Discard your whole hand, then pick one banana to stash. Stashed bananas are safe from everything. You refill to 5 and your turn ends.</p>
       <div class="opts">${mine.length ? mine.map((b) => `<button class="opt" data-act="stash" data-b="${b.id}"><img src="${bananaImg(b)}" alt="">${esc(bLabel(b))}</button>`).join("") : `<span class="note">You have no unstashed bananas.</span>`}</div>
       <h3 style="font-size:19px;margin-top:12px">Discard &amp; refill</h3><p class="note">Pick up to 5 cards to throw away, refill to 5, and end your turn.</p>
-      <div class="opts">${v.hand.map((h) => `<button class="opt card ${S.refillPick.includes(h.id) ? "sel" : ""}" data-act="refillpick" data-c="${h.id}"><img src="${IMG(h.k)}" alt="${esc(CARD_DEFS[h.k].name)}"></button>`).join("")}</div>
+      <div class="opts">${v.hand.map((h) => `<button class="opt card ${S.refillPick.includes(h.id) ? "sel" : ""}" data-act="refillpick" data-c="${h.id}"><img src="${IMG(h.k)}" alt="${esc(R.defs[h.k].name)}"></button>`).join("")}</div>
       <div class="row" style="justify-content:center"><button class="btn primary" data-act="refill">Discard ${S.refillPick.length} &amp; refill</button><button class="btn" data-act="close">Back</button></div>
     </div></div>`;
   }
@@ -466,14 +480,14 @@ function sheetInner() {
 function promptHTML(pr) {
   const v = V(); let opts = "";
   if (pr.kind === "banana") opts = pr.options.map((id) => { const f = bananaById(id); if (!f) return ""; return `<button class="opt ${S.promptPick === id ? "sel" : ""}" data-act="answer" data-v="${id}"><img src="${bananaImg(f.b)}" alt="">${esc(bLabel(f.b))}<span class="note">${esc(f.owner === S.you ? "yours" : v.players[f.owner].name)}</span></button>`; }).join("");
-  else if (pr.kind === "hand") opts = pr.options.map((id) => { const k = v.hand.find((h) => h.id === id)?.k; return k ? `<button class="opt card" data-act="answer" data-v="${id}"><img src="${IMG(k)}" alt="${esc(CARD_DEFS[k].name)}"></button>` : ""; }).join("");
-  else if (pr.kind === "card") opts = pr.options.map((id, n) => `<button class="opt card" data-act="answer" data-v="${id}"><img src="${IMG(pr.reveal?.[n] || "monkey-back")}" alt="${esc(CARD_DEFS[pr.reveal?.[n]]?.name || "card")}"></button>`).join("");
+  else if (pr.kind === "hand") opts = pr.options.map((id) => { const k = v.hand.find((h) => h.id === id)?.k; return k ? `<button class="opt card" data-act="answer" data-v="${id}"><img src="${IMG(k)}" alt="${esc(R.defs[k].name)}"></button>` : ""; }).join("");
+  else if (pr.kind === "card") opts = pr.options.map((id, n) => `<button class="opt card" data-act="answer" data-v="${id}"><img src="${IMG(pr.reveal?.[n] || "monkey-back")}" alt="${esc(R.defs[pr.reveal?.[n]]?.name || "card")}"></button>`).join("");
   else if (pr.kind === "player") opts = pr.options.map((i) => `<button class="opt" data-act="answer" data-v="${i}" data-num>${esc(pn(i))}</button>`).join("");
   else if (pr.kind === "dir") opts = `<button class="opt" data-act="answer" data-v="left">⬅ Left</button><button class="opt" data-act="answer" data-v="right">Right ➡</button>`;
   return `<div class="scrim"><div class="sheet"><h3>${esc(pr.label)}</h3><div class="opts">${opts}</div><p class="countdown">A random choice is made in <b data-countdown="${pr.msLeft}">${Math.ceil(pr.msLeft / 1000)}</b>s</p></div></div>`;
 }
 function whyNot(h) {
-  const v = V(), d = CARD_DEFS[h.k];
+  const v = V(), d = R.defs[h.k];
   if (d.type === "scoring") return "Scoring cards stay in your hand and add points at the end of the game.";
   if (d.type === "reaction") return "Reaction cards are played right after someone plays a card it can answer. Watch for the blue glow.";
   if (v.phase === "turnStart") return v.active === S.you ? "Choose Draw & play (or a special action) first." : "Wait until the active player has drawn.";
@@ -520,6 +534,7 @@ $app.addEventListener("click", (e) => {
   if (t.tagName === "BUTTON" && a !== "sound") play("tap");
   switch (a) {
     case "sound": setSound(!soundOn()); return render();
+    case "houseoff": try { const h = JSON.parse(localStorage.getItem(HOUSE_KEY)); h.on = false; localStorage.setItem(HOUSE_KEY, JSON.stringify(h)); } catch { /* ignore */ } return render();
     case "create": return createRoom();
     case "join": return joinRoom();
     case "leave": return leave();

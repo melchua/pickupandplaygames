@@ -323,3 +323,8 @@ body[data-screen="home"], body[data-screen="lobby"], body[data-screen="joining"]
 .rank.win { animation: wiggle 1s ease-out .9s both; }
 
 @media (prefers-reduced-motion: reduce) { body { animation: none !important; } .splash, .rain, .flyer, .poof { display: none !important; } }
+
+/* House rules notice */
+.panel.house { background: #fff6d6; font-size: 14px; }
+.panel.house a { color: #000; font-weight: 700; }
+p.note.house { background: #fff6d6; border: 2px solid #000; border-radius: 10px; padding: 6px 10px; color: #000; }
