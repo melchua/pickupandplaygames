@@ -84,8 +84,8 @@ function clientConnect(code, onStatus) {
 // ---------- host ----------
 // Seats: [{name, token, conn|null, local:boolean}]. Seat 0 is the host.
 export class Host {
-  constructor(code, hostName, hostToken, onUpdate, onStatus) {
-    this.code = code; this.onUpdate = onUpdate;
+  constructor(code, hostName, hostToken, onUpdate, onStatus, opts = {}) {
+    this.code = code; this.onUpdate = onUpdate; this.rules = opts.rules || null;
     this.seats = [{ name: hostName, token: hostToken, conn: null, local: true }];
     this.settings = { reactSeconds: 6 };
     this.game = null; this.lastSent = new Map();
@@ -138,13 +138,13 @@ export class Host {
     if (seats.length < 2) return this.sendTo(0, { t: "err", msg: "You need at least 2 players." });
     this.seats = seats;
     const deck = +new URLSearchParams(location.search).get("deck") || 0;
-    this.game = createGame(seats.map((s) => s.name), { settings: { reactSeconds: this.settings.reactSeconds }, bananaDeckSize: deck });
+    this.game = createGame(seats.map((s) => s.name), { settings: { reactSeconds: this.settings.reactSeconds }, bananaDeckSize: deck, rules: this.rules || undefined });
     this.lastSent.clear();
     this.broadcast(true);
   }
   newGame() { this.game = null; this.seats = this.seats.filter((s) => s.local || s.conn); this.lastSent.clear(); this.broadcast(true); }
   tickNow() { if (this.game && !this.game.over) { tick(this.game); this.broadcast(); } }
-  lobby() { return { code: this.code, settings: this.settings, players: this.seats.map((s) => ({ name: s.name, connected: !!(s.local || s.conn) })) }; }
+  lobby() { return { code: this.code, settings: this.settings, rules: this.rules || undefined, rulesName: this.rules?.name, players: this.seats.map((s) => ({ name: s.name, connected: !!(s.local || s.conn) })) }; }
   payload(seat) { return this.game ? { t: "view", view: viewFor(this.game, seat), lobby: this.lobby() } : { t: "lobby", lobby: this.lobby(), you: seat }; }
   sendTo(seat, msg) { const s = this.seats[seat]; if (!s) return; if (s.local) this.onUpdate(msg); else s.conn?.send(msg); }
   broadcast(force) {

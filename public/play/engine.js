@@ -2,58 +2,18 @@
 // Pure game logic: no DOM, no network. The host calls act() for player input and tick() on a timer,
 // then sends each player viewFor(state, pid).
 //
-// Card effects are generator functions. They yield prompt requests (a choice a player must make)
-// and get the answer back, so an effect that needs several players to choose (Surprise Gorilla
-// Attack) reads top to bottom. State is kept in memory on the host; it is never serialised.
+// Cards are data (rules.js): each card lists what the player targets and a recipe of building blocks
+// (BLOCKS below) that run when it resolves. Blocks are generator functions: they yield prompt requests
+// (a choice a player must make) and get the answer back, so a choice made by several players at once
+// (Surprise Gorilla Attack) reads top to bottom. State is kept in memory on the host; it is never serialised.
+import { OFFICIAL_RULES } from "./rules.js";
 
-export const CARD_DEFS = {
-  // ---- Action (active player only, one per turn) ----
-  ananab:     { name: "Ananab Ah-Ah-Urb", type: "action", count: 1, text: "Each player, in reverse order, draws a Banana Card from the deck starting with you" },
-  bruhaha:    { name: "Banana Bru-Ha-Ha", type: "action", count: 1, text: "Each player, in order, draws a Banana Card from the deck starting with you" },
-  republic:   { name: "Banana Republic", type: "action", count: 1, text: "Swap all your Bananas with the player who has the most unstashed Banana Cards" },
-  split:      { name: "Banana Split", type: "action", count: 2, text: "Choose a player: Move a Banana Card to each of their neighbours" },
-  bolshevik:  { name: "Bolshevik Banana", type: "action", count: 1, text: "The player with the most unstashed Banana Cards gives one to each player, choosing who gets what" },
-  gamble:     { name: "Gamble", type: "action", count: 1, text: "Swap hands with another player" },
-  around:     { name: "Monkey Around", type: "action", count: 3, text: "Steal a Banana Card. Draw a Monkey Card. Draw a Banana Card" },
-  mayhem:     { name: "Monkey Mayhem", type: "action", count: 2, text: "Choose left or right. All players pass their unstashed Bananas in the chosen direction" },
-  pick:       { name: "Pick", type: "action", count: 5, text: "Draw a Banana Card from the deck" },
-  pickpluck:  { name: "Pick & Pluck", type: "action", count: 3, text: "Draw three Banana Cards from the deck" },
-  pluck:      { name: "Pluck", type: "action", count: 4, text: "Draw two Banana Cards from the deck" },
-  snatch:     { name: "Snatch", type: "action", count: 2, text: "Steal a Banana Card from your neighbour" },
-  snatchgrab: { name: "Snatch & Grab", type: "action", count: 2, text: "Steal a Banana Card from your neighbour and a random Monkey Card from a different player" },
-  steal:      { name: "Steal", type: "action", count: 3, text: "Steal a Banana Card from any player" },
-  // ---- Anytime (anyone, any time during the active player's play) ----
-  trees:      { name: "Bananas Don't Grow On Trees You Know", type: "anytime", count: 1, text: "Steal two Banana Cards from any player(s) and reshuffle them into the banana deck" },
-  distraction:{ name: "Clever Distraction", type: "anytime", count: 3, text: "Swap one player's Banana Card with another's" },
-  grab:       { name: "Grab", type: "anytime", count: 4, text: "Steal a random Monkey Card from another player" },
-  msmdo:      { name: "Monkey See, Monkey Do", type: "anytime", count: 2, text: "Look at another player's hand, steal one card and play it immediately" },
-  msmponder:  { name: "Monkey See, Monkey Ponder", type: "anytime", count: 2, text: "Look at another player's hand, steal one Monkey Card" },
-  smash:      { name: "Smash", type: "anytime", count: 5, text: "Flip over any one Banana Card to the rotten side" },
-  snack:      { name: "Snack", type: "anytime", count: 2, text: "Steal a player's Banana Card and immediately discard it. Then draw a Monkey Card" },
-  gorilla:    { name: "Surprise Gorilla Attack", type: "anytime", count: 1, text: "Each player discards one Banana Card" },
-  toss:       { name: "Toss", type: "anytime", count: 3, text: "Give any player's Banana Card to a player other than yourself" },
-  trick:      { name: "Trick", type: "anytime", count: 2, text: "Swap one Monkey Card from your hand for two random Monkey Cards from another player" },
-  // ---- Reaction (in response to the card just played) ----
-  block:      { name: "Block", type: "reaction", count: 3, text: "Cancel an Anytime Card that was just played against you" },
-  denied:     { name: "Denied!", type: "reaction", count: 3, text: "Cancel a Monkey Card that was just played" },
-  shield:     { name: "Shield", type: "reaction", count: 2, text: "Cancel a Monkey Card that was just played against another player" },
-  slip:       { name: "Slip", type: "reaction", count: 2, text: "Cancel an Anytime Card and immediately play it yourself" },
-  yoink:      { name: "Yoink", type: "reaction", count: 5, text: "Steal a Banana Card that just changed hands" },
-  // ---- Scoring (kept in hand, counted at the end) ----
-  bread:      { name: "Bake Banana Bread", type: "scoring", count: 1, text: "Count all your ROTTEN Bananas as 1 point" },
-  manifesto:  { name: "Banana Manifesto", type: "scoring", count: 1, text: "Add 1 point for each type of Banana Card you have" },
-  smoothie:   { name: "Banana Smoothie", type: "scoring", count: 1, text: "Double the point value of one of your Banana Cards" },
-  ripening:   { name: "Ripening Agent", type: "scoring", count: 1, text: "Count all your UNRIPE Bananas as 1 point" },
-};
-
-export const BANANA_COUNTS = { 1: 16, 2: 4, 3: 4, 0: 8 };
-export const HAND_SIZE = 5;
 export const DEFAULTS = { reactSeconds: 6, promptSeconds: 40, yoinkSeconds: 5 };
+export { OFFICIAL_RULES };
 
-// Target steps a player fills in when playing a card. Each step: {key, kind, label, filter(state, me, sofar)}.
-// kind "banana" picks one banana id, "player" picks one player index, "hand" picks one of your own cards,
-// "dir" picks "left"/"right". optional:true steps are skipped when nothing qualifies.
+// ---------- helpers used by targeting ----------
 const others = (s, me) => s.players.map((_, i) => i).filter((i) => i !== me);
+const everyone = (s) => s.players.map((_, i) => i);
 const unstashed = (p) => p.bananas.filter((b) => !b.stashed);
 const neighbours = (s, i) => {
   const n = s.players.length;
@@ -69,44 +29,85 @@ const findBanana = (s, bid) => {
   return null;
 };
 const unstashedOf = (s, owners) => owners.flatMap((i) => unstashed(s.players[i]).map((b) => b.id));
+const POOLS = { others: (s, me) => others(s, me), neighbours: (s, me) => neighbours(s, me), anyone: (s) => everyone(s) };
 
-export const TARGETS = {
-  steal:      [{ key: "banana", kind: "banana", label: "Pick a banana to steal", opts: (s, me) => unstashedOf(s, others(s, me)) }],
-  around:     [{ key: "banana", kind: "banana", label: "Pick a banana to steal", optional: true, opts: (s, me) => unstashedOf(s, others(s, me)) }],
-  snatch:     [{ key: "banana", kind: "banana", label: "Pick a banana from a neighbour", opts: (s, me) => unstashedOf(s, neighbours(s, me)) }],
-  snatchgrab: [
-    { key: "banana", kind: "banana", label: "Pick a banana from a neighbour", opts: (s, me) => unstashedOf(s, neighbours(s, me)) },
-    { key: "player", kind: "player", label: "Grab a random Monkey Card from…", optional: true,
-      opts: (s, me, t) => others(s, me).filter((i) => i !== bananaOwner(s, t.banana) && s.players[i].hand.length > 0) },
-  ],
-  republic:   [{ key: "player", kind: "player", label: "Swap bananas with…", opts: (s, me) => maxUnstashed(s, others(s, me)) }],
-  bolshevik:  [{ key: "player", kind: "player", label: "Who has the most bananas?", opts: (s) => maxUnstashed(s, s.players.map((_, i) => i)) }],
-  split:      [{ key: "player", kind: "player", label: "Split whose bananas?", opts: (s) => s.players.map((_, i) => i).filter((i) => unstashed(s.players[i]).length > 0) }],
-  mayhem:     [{ key: "dir", kind: "dir", label: "Pass bananas which way?" }],
-  gamble:     [{ key: "player", kind: "player", label: "Swap hands with…", opts: (s, me) => others(s, me) }],
-  trees:      [
-    { key: "banana", kind: "banana", label: "First banana to reshuffle", opts: (s, me) => unstashedOf(s, others(s, me)) },
-    { key: "banana2", kind: "banana", label: "Second banana to reshuffle", optional: true, opts: (s, me, t) => unstashedOf(s, others(s, me)).filter((b) => b !== t.banana) },
-  ],
-  distraction:[
-    { key: "banana", kind: "banana", label: "Pick the first banana", opts: (s) => unstashedOf(s, s.players.map((_, i) => i)) },
-    { key: "banana2", kind: "banana", label: "Swap it with…", opts: (s, me, t) => unstashedOf(s, s.players.map((_, i) => i).filter((i) => i !== bananaOwner(s, t.banana))) },
-  ],
-  grab:       [{ key: "player", kind: "player", label: "Grab from…", opts: (s, me) => others(s, me).filter((i) => s.players[i].hand.length > 0) }],
-  msmdo:      [{ key: "player", kind: "player", label: "Look at whose hand?", opts: (s, me) => others(s, me).filter((i) => s.players[i].hand.length > 0) }],
-  msmponder:  [{ key: "player", kind: "player", label: "Look at whose hand?", opts: (s, me) => others(s, me).filter((i) => s.players[i].hand.length > 0) }],
-  smash:      [{ key: "banana", kind: "banana", label: "Pick a banana to smash", opts: (s) => s.players.flatMap((p) => unstashed(p).filter((b) => !b.rotten).map((b) => b.id)) }],
-  snack:      [{ key: "banana", kind: "banana", label: "Pick a banana to eat", opts: (s, me) => unstashedOf(s, others(s, me)) }],
-  toss:       [
-    { key: "banana", kind: "banana", label: "Pick a banana to toss", opts: (s) => unstashedOf(s, s.players.map((_, i) => i)) },
-    { key: "player", kind: "player", label: "Toss it to…", opts: (s, me, t) => others(s, me).filter((i) => i !== bananaOwner(s, t.banana)) },
-  ],
-  trick:      [
-    { key: "hand", kind: "hand", label: "Tap one of your cards to give away", opts: (s, me, t, playing) => s.players[me].hand.filter((c) => c !== playing) },
-    { key: "player", kind: "player", label: "Take two random cards from…", opts: (s, me) => others(s, me).filter((i) => s.players[i].hand.length > 0) },
-  ],
-  yoink:      [{ key: "banana", kind: "banana", label: "Yoink which banana?", opts: (s, me) => (s.window?.kind === "yoink" ? s.window.moved : []).filter((b) => { const o = bananaOwner(s, b); return o >= 0 && o !== me && !findBanana(s, b).stashed; }) }],
+// ---------- the vocabulary (also drives the admin editor) ----------
+export const VOCAB = {
+  types: ["action", "anytime", "reaction", "scoring"],
+  pick: { banana: "a banana", player: "a player", hand: "one of your own cards", dir: "left or right" },
+  from: { banana: ["others", "neighbours", "anyone", "justMoved"], player: ["others", "anyone"] },
+  only: { banana: ["notRotten", "notSameAs:", "notOwnerOf:"], player: ["hasCards", "hasBananas", "mostBananas", "notOwnerOf:"] },
+  react: { answers: ["any", "monkey", "action", "anytime"], against: ["anyone", "me", "others"], then: ["cancel", "slip"] },
 };
+// Each block: which settings refer to targets (refs), plus its other settings, for validation and the editor.
+export const BLOCK_SPECS = {
+  drawBananas:           { refs: {}, opts: { count: "number" } },
+  everyoneDrawsBanana:   { refs: {}, opts: { order: ["clockwise", "reverse"] } },
+  drawMonkeyCards:       { refs: {}, opts: { count: "number" } },
+  stealBanana:           { refs: { banana: "banana" }, opts: { from: ["others", "neighbours", "anyone"] } },
+  giveBanana:            { refs: { banana: "banana", to: "player" }, opts: {} },
+  swapTwoBananas:        { refs: { a: "banana", b: "banana" }, opts: {} },
+  swapAllBananas:        { refs: { with: "player" }, opts: {} },
+  passAllBananas:        { refs: { dir: "dir" }, opts: {} },
+  handOutBananas:        { refs: { from: "player" }, opts: { to: ["everyoneElse", "theirNeighbours"], chooser: ["owner", "me"] } },
+  rotBanana:             { refs: { banana: "banana" }, opts: {} },
+  returnBananasToPile:   { refs: { bananas: "banana[]" }, opts: { from: ["others", "anyone"] } },
+  eatBanana:             { refs: { banana: "banana" }, opts: { from: ["others", "anyone"] } },
+  everyoneDiscardsBanana:{ refs: {}, opts: {} },
+  grabRandomCards:       { refs: { from: "player", except: "hand?" }, opts: { count: "number" } },
+  giveCard:              { refs: { card: "hand", to: "player" }, opts: {} },
+  swapHands:             { refs: { with: "player" }, opts: {} },
+  lookAndTakeCard:       { refs: { from: "player" }, opts: { then: ["keep", "play"] } },
+};
+
+// Turn one target spec into {key, kind, label, optional, victim, opts(state, me, sofar, playingCardId)}.
+function compileTarget(t) {
+  const only = t.only || [];
+  const arg = (name) => only.find((o) => o.startsWith(name + ":"))?.slice(name.length + 1);
+  const has = (name) => only.includes(name);
+  const out = { key: t.key, kind: t.pick, label: t.label || "Choose", optional: !!t.optional, victim: t.pick !== "player" || !t.notVictim };
+  if (t.pick === "banana") {
+    out.opts = (s, me, sofar) => {
+      if (t.from === "justMoved") return (s.window?.kind === "yoink" ? s.window.moved : []).filter((b) => { const o = bananaOwner(s, b); return o >= 0 && o !== me && !findBanana(s, b).stashed; });
+      let pool = (POOLS[t.from] || POOLS.anyone)(s, me);
+      const no = arg("notOwnerOf"); if (no) { const o = bananaOwner(s, sofar[no]); pool = pool.filter((i) => i !== o); }
+      let ids = unstashedOf(s, pool);
+      if (has("notRotten")) ids = ids.filter((id) => !findBanana(s, id).rotten);
+      const ns = arg("notSameAs"); if (ns) ids = ids.filter((id) => id !== sofar[ns]);
+      return ids;
+    };
+  } else if (t.pick === "player") {
+    out.opts = (s, me, sofar) => {
+      let pool = (t.from === "anyone" ? everyone(s) : others(s, me));
+      const no = arg("notOwnerOf"); if (no) { const o = bananaOwner(s, sofar[no]); pool = pool.filter((i) => i !== o); }
+      if (has("hasCards")) pool = pool.filter((i) => s.players[i].hand.length > 0);
+      if (has("hasBananas")) pool = pool.filter((i) => unstashed(s.players[i]).length > 0);
+      if (has("mostBananas")) pool = maxUnstashed(s, pool);
+      return pool;
+    };
+  } else if (t.pick === "hand") {
+    out.opts = (s, me, sofar, playing) => s.players[me].hand.filter((c) => c !== playing);
+  } else out.kind = "dir";
+  return out;
+}
+
+// Rules (data) -> what the engine and UI use. Throws on a recipe the engine can't run.
+export function compileRules(rules) {
+  const defs = {}, targets = {}, list = [];
+  for (const c of rules.cards) {
+    if (!c.key || defs[c.key]) throw new Error(`Card key "${c.key}" is missing or used twice.`);
+    defs[c.key] = { ...c, art: c.art === undefined ? (OFFICIAL_RULES.cards.some((o) => o.key === c.key) ? c.key : "") : c.art, targets: c.targets || [], effect: c.effect || [] };
+    targets[c.key] = (c.targets || []).map(compileTarget);
+    for (const st of c.effect || []) if (!BLOCKS[st.do]) throw new Error(`${c.name}: unknown step "${st.do}".`);
+    list.push(c.key);
+  }
+  return { defs, targets, list, handSize: rules.handSize || 5, bananas: rules.bananas || OFFICIAL_RULES.bananas, raw: rules };
+}
+let OFFICIAL = null;
+const official = () => (OFFICIAL ||= compileRules(OFFICIAL_RULES));
+// Kept for code that only ever uses the official cards (tests).
+export const CARD_DEFS = new Proxy({}, { get: (_, k) => official().defs[k], ownKeys: () => official().list, getOwnPropertyDescriptor: (_, k) => ({ enumerable: true, configurable: true, value: official().defs[k] }) });
+export const TARGETS = new Proxy({}, { get: (_, k) => official().targets[k] });
 
 // ---------- setup ----------
 function rng(seed) {
@@ -125,7 +126,9 @@ function shuffle(s, arr) {
 }
 
 export function createGame(names, opts = {}) {
+  const R = opts.rules ? (opts.rules.defs ? opts.rules : compileRules(opts.rules)) : official();
   const s = {
+    R,
     rand: rng(opts.seed ?? Date.now()),
     settings: { ...DEFAULTS, ...(opts.settings || {}) },
     now: opts.now ?? Date.now(),
@@ -137,26 +140,27 @@ export function createGame(names, opts = {}) {
     stack: [], window: null, prompts: [], tasks: [], log: [], seq: 0, over: null, version: 0,
   };
   let n = 0;
-  for (const [k, d] of Object.entries(CARD_DEFS)) for (let i = 0; i < d.count; i++) { const id = "m" + n++; s.cards[id] = k; s.monkeyDeck.push(id); }
+  for (const k of R.list) for (let i = 0; i < (R.defs[k].count | 0); i++) { const id = "m" + n++; s.cards[id] = k; s.monkeyDeck.push(id); }
   n = 0;
-  for (const [v, c] of Object.entries(BANANA_COUNTS)) for (let i = 0; i < c; i++) { const id = "b" + n++; s.bananaById[id] = { id, v: +v, rotten: true, stashed: false }; s.bananaDeck.push(id); }
+  for (const [v, c] of Object.entries(R.bananas)) for (let i = 0; i < c; i++) { const id = "b" + n++; s.bananaById[id] = { id, v: +v, rotten: true, stashed: false }; s.bananaDeck.push(id); }
   // Each player starts with a face-up Single Banana (value 1).
   for (const p of s.players) {
     const i = s.bananaDeck.findIndex((id) => s.bananaById[id].v === 1);
+    if (i < 0) break;
     const [id] = s.bananaDeck.splice(i, 1);
     const b = s.bananaById[id]; b.rotten = false; p.bananas.push(b);
   }
   shuffle(s, s.monkeyDeck); shuffle(s, s.bananaDeck);
   // Testing aid: ?deck=N on the host's URL plays with a shorter banana pile (the cut cards are set aside).
   if (opts.bananaDeckSize > 0 && opts.bananaDeckSize < s.bananaDeck.length) s.bananaDeck.splice(0, s.bananaDeck.length - opts.bananaDeckSize).forEach((id) => s.bananaDiscard.push(id));
-  for (let r = 0; r < HAND_SIZE; r++) for (const p of s.players) p.hand.push(s.monkeyDeck.pop());
+  for (let r = 0; r < R.handSize; r++) for (const p of s.players) p.hand.push(s.monkeyDeck.pop());
   s.active = opts.first ?? Math.floor(s.rand() * s.players.length);
   log(s, `${s.players[s.active].name} goes first.`);
   return s;
 }
 
 // ---------- helpers ----------
-const def = (s, cid) => CARD_DEFS[s.cards[cid]];
+const def = (s, cid) => s.R.defs[s.cards[cid]];
 const pname = (s, i) => s.players[i].name;
 const bdesc = (b) => (b.rotten ? "a rotten banana" : b.v === 0 ? "an unripe banana" : `a ${b.v}-point banana`);
 function log(s, text, extra = {}) { s.log.push({ i: ++s.seq, text, ...extra }); if (s.log.length > 80) s.log.shift(); }
@@ -190,22 +194,23 @@ function takeBanana(s, bid) { // remove from its owner, return the banana object
   return p.bananas.splice(i, 1)[0];
 }
 const validBanana = (s, bid, owners) => { const o = bananaOwner(s, bid); const b = o >= 0 && findBanana(s, bid); return b && !b.stashed && (!owners || owners.includes(o)); };
-function refill(s, pi) { const p = s.players[pi]; while (p.hand.length < HAND_SIZE) if (!drawMonkey(s, pi)) break; }
+function refill(s, pi) { const p = s.players[pi]; while (p.hand.length < s.R.handSize) if (!drawMonkey(s, pi)) break; }
 function removeFromHand(s, pi, cid) { const h = s.players[pi].hand; const i = h.indexOf(cid); if (i < 0) return false; h.splice(i, 1); return true; }
 
 export function scoreOf(s, pi) {
   const p = s.players[pi];
-  const has = (k) => p.hand.some((c) => s.cards[c] === k);
-  const val = (b) => (b.rotten ? (has("bread") ? 1 : -1) : b.v === 0 ? (has("ripening") ? 1 : 0) : b.v);
+  const mine = [...new Set(p.hand.map((c) => s.cards[c]))].map((k) => s.R.defs[k]).filter((d) => d.type === "scoring" && d.score);
+  const pickVal = (f, dflt) => { const d = mine.find((x) => x.score[f] !== undefined); return d ? { v: +d.score[f], d } : { v: dflt }; };
+  const rot = pickVal("rottenWorth", -1), unripe = pickVal("unripeWorth", 0);
+  const val = (b) => (b.rotten ? rot.v : b.v === 0 ? unripe.v : b.v);
   let base = 0; for (const b of p.bananas) base += val(b);
   const parts = [{ label: "Bananas", pts: base }];
-  if (has("smoothie") && p.bananas.length) { const best = Math.max(...p.bananas.map(val)); if (best > 0) parts.push({ label: "Banana Smoothie", pts: best }); }
-  if (has("manifesto")) {
-    const types = new Set(p.bananas.map((b) => (b.rotten ? "r" : String(b.v))));
-    parts.push({ label: "Banana Manifesto", pts: types.size });
+  for (const d of mine) {
+    if (d.score.bonus === "bestBanana" && p.bananas.length) { const best = Math.max(...p.bananas.map(val)); if (best > 0) parts.push({ label: d.name, pts: best }); }
+    if (d.score.bonus === "bananaTypes") parts.push({ label: d.name, pts: new Set(p.bananas.map((b) => (b.rotten ? "r" : String(b.v)))).size });
   }
-  if (has("bread") && p.bananas.some((b) => b.rotten)) parts.push({ label: "Bake Banana Bread", pts: 0, note: "rotten count as 1" });
-  if (has("ripening") && p.bananas.some((b) => !b.rotten && b.v === 0)) parts.push({ label: "Ripening Agent", pts: 0, note: "unripe count as 1" });
+  if (rot.d && p.bananas.some((b) => b.rotten)) parts.push({ label: rot.d.name, pts: 0, note: `rotten count as ${rot.v}` });
+  if (unripe.d && p.bananas.some((b) => !b.rotten && b.v === 0)) parts.push({ label: unripe.d.name, pts: 0, note: `unripe count as ${unripe.v}` });
   const total = parts.reduce((a, x) => a + x.pts, 0);
   return { total, parts, cards: p.bananas.length, rotten: p.bananas.filter((b) => b.rotten).length };
 }
@@ -222,31 +227,30 @@ function endGame(s, why) {
 
 // ---------- who a play is "against" ----------
 function victims(s, play) {
-  const k = s.cards[play.card], t = play.targets || {}, me = play.by, out = new Set();
-  const addB = (bid) => { const o = bananaOwner(s, bid); if (o >= 0) out.add(o); };
-  if (t.banana && k !== "yoink") addB(t.banana);
-  if (t.banana2) addB(t.banana2);
-  if (k === "yoink" && t.banana) addB(t.banana);
-  if (t.player !== undefined && !["toss", "bolshevik"].includes(k)) out.add(t.player);
-  if (k === "bolshevik" && t.player !== undefined) out.add(t.player);
-  if (k === "gorilla" || k === "mayhem") s.players.forEach((p, i) => unstashed(p).length && out.add(i));
-  out.delete(me);
+  const d = def(s, play.card), t = play.targets || {}, out = new Set();
+  for (const st of s.R.targets[d.key]) {
+    const v = t[st.key]; if (v === undefined || v === null) continue;
+    if (st.kind === "banana") { const o = bananaOwner(s, v); if (o >= 0) out.add(o); }
+    if (st.kind === "player" && st.victim) out.add(v);
+  }
+  if (d.hitsEveryone) s.players.forEach((p, i) => unstashed(p).length && out.add(i));
+  out.delete(play.by);
   return [...out];
 }
 
 // Can player pi play reaction card k right now, against the top of the stack?
 function canReactWith(s, pi, k) {
   const w = s.window; if (!w || s.over) return false;
-  if (w.kind === "yoink") return k === "yoink" && TARGETS.yoink[0].opts(s, pi).length > 0;
-  if (w.kind !== "react") return false;
+  const r = s.R.defs[k]?.react; if (!r) return false;
+  if (w.kind === "yoink") return r.window === "yoink" && (s.R.targets[k][0]?.opts(s, pi, {}).length ?? 0) > 0;
+  if (w.kind !== "react" || r.window) return false;
   const top = s.stack[s.stack.length - 1]; if (!top || top.cancelled || top.by === pi) return false;
   const tk = def(s, top.card).type;
-  if (k === "denied") return true;
-  if (tk === "reaction") return false; // only Denied! answers a reaction
-  if (k === "block") return tk === "anytime" && victims(s, top).includes(pi);
-  if (k === "shield") return victims(s, top).some((v) => v !== pi);
-  if (k === "slip") return tk === "anytime";
-  return false;
+  const ans = r.answers || "any";
+  if (!(ans === "any" || (ans === "monkey" ? tk === "action" || tk === "anytime" : tk === ans))) return false;
+  if (r.against === "me") return victims(s, top).includes(pi);
+  if (r.against === "others") return victims(s, top).some((v) => v !== pi);
+  return true;
 }
 
 // ---------- the stack & windows ----------
@@ -257,7 +261,7 @@ function openReactWindow(s) {
 }
 function openYoinkWindow(s, moved) {
   s.window = { kind: "yoink", moved, deadline: 0, passed: [], eligible: [] };
-  const eligible = s.players.map((_, i) => i).filter((i) => s.players[i].hand.some((c) => s.cards[c] === "yoink") && canReactWith(s, i, "yoink"));
+  const eligible = s.players.map((_, i) => i).filter((i) => s.players[i].hand.some((c) => s.R.defs[s.cards[c]].react?.window === "yoink" && canReactWith(s, i, s.cards[c])));
   if (!eligible.length) { s.window = null; return false; }
   Object.assign(s.window, { deadline: s.now + s.settings.yoinkSeconds * 1000, minUntil: s.now + 1200, eligible });
   return true;
@@ -283,7 +287,7 @@ function describeTargets(s, play) {
   if (t.banana2) { const o = bananaOwner(s, t.banana2); const b = findBanana(s, t.banana2); if (b) bits.push(`${pname(s, o)}'s ${b.rotten ? "rotten" : b.v === 0 ? "unripe" : b.v + "-point"} banana`); }
   if (t.player !== undefined) bits.push(pname(s, t.player));
   if (t.dir) bits.push(t.dir);
-  if (s.cards[play.card] === "yoink" || def(s, play.card).type !== "reaction") return bits.length ? ` (${bits.join(", ")})` : "";
+  if (def(s, play.card).react?.window || def(s, play.card).type !== "reaction") return bits.length ? ` (${bits.join(", ")})` : "";
   const target = s.stack.find((p) => p.uid === play.on);
   return target ? ` on ${def(s, target.card).name}` : "";
 }
@@ -301,27 +305,27 @@ function run(s) {
     }
     if (!s.stack.length) return;
     const play = s.stack.pop();
-    const k = s.cards[play.card], d = CARD_DEFS[k];
+    const k = s.cards[play.card], d = s.R.defs[k];
     s.monkeyDiscard.push(play.card);
     if (play.cancelled) continue; // already announced when the reaction resolved
-    if (d.type === "reaction" && k !== "yoink") {
+    if (d.type === "reaction" && !d.react?.window) {
       const target = s.stack.find((p) => p.uid === play.on);
       if (target && !target.cancelled) {
         target.cancelled = true;
-        if (k === "slip") {
+        if (d.react?.then === "slip") {
           // Slip: the slipped card changes owner and is played again by the slipper with new targets.
           s.stack.splice(s.stack.indexOf(target), 1); // the slipped card leaves the stack without being discarded
-          log(s, `${pname(s, play.by)} slipped ${CARD_DEFS[s.cards[target.card]].name} and plays it themselves!`, { fx: "slip", card: target.card });
+          log(s, `${pname(s, play.by)} slipped ${def(s, target.card).name} and plays it themselves!`, { fx: "slip", card: target.card });
           s.tasks.push({ gen: replayCard(s, play.by, target.card), ctx: { moved: [] } });
         } else {
-          log(s, `${CARD_DEFS[s.cards[target.card]].name} was cancelled by ${d.name.replace(/!$/, "")}!`, { fx: "cancel", card: target.card });
+          log(s, `${def(s, target.card).name} was cancelled by ${d.name.replace(/!$/, "")}!`, { fx: "cancel", card: target.card });
         }
       }
       continue;
     }
     // Resolve an Action, Anytime or Yoink effect.
     const ctx = { moved: [] };
-    s.tasks.push({ gen: EFFECTS[k](s, play, ctx), ctx, after: "yoink" });
+    s.tasks.push({ gen: runRecipe(s, play, ctx), ctx, after: "yoink" });
   }
 }
 
@@ -360,157 +364,155 @@ function defaultAnswer(s, p) {
 
 // Ask a player to fill in targets for a card they are playing outside the normal flow (Slip, Monkey See Monkey Do).
 function* askTargets(s, pi, cid) {
-  const k = s.cards[cid], steps = TARGETS[k] || [], t = {};
+  const k = s.cards[cid], steps = s.R.targets[k] || [], t = {}, nm = s.R.defs[k].name;
   for (const st of steps) {
-    if (st.kind === "dir") { t.dir = yield { pid: pi, kind: "dir", label: `${CARD_DEFS[k].name}: ${st.label}`, options: ["left", "right"] }; if (!t.dir) t.dir = "left"; continue; }
+    if (st.kind === "dir") { t.dir = yield { pid: pi, kind: "dir", label: `${nm}: ${st.label}`, options: ["left", "right"] }; if (!t.dir) t.dir = "left"; continue; }
     const opts = st.opts(s, pi, t, cid);
     if (!opts.length) { if (st.optional) continue; return null; }
-    const v = yield { pid: pi, kind: st.kind, label: `${CARD_DEFS[k].name}: ${st.label}`, options: opts };
+    const v = yield { pid: pi, kind: st.kind, label: `${nm}: ${st.label}`, options: opts };
     t[st.key] = v;
   }
   return t;
 }
 function* replayCard(s, pi, cid) {
   const t = yield* askTargets(s, pi, cid);
-  if (!t) { s.monkeyDiscard.push(cid); log(s, `${CARD_DEFS[s.cards[cid]].name} had no valid target and was discarded.`); return; }
+  if (!t) { s.monkeyDiscard.push(cid); log(s, `${def(s, cid).name} had no valid target and was discarded.`); return; }
   pushPlay(s, { card: cid, by: pi, targets: t, free: true });
 }
 
-// ---------- card effects ----------
-const EFFECTS = {
-  *pick(s, p) { drawBanana(s, p.by); },
-  *pluck(s, p) { for (let i = 0; i < 2 && drawBanana(s, p.by); i++); },
-  *pickpluck(s, p) { for (let i = 0; i < 3 && drawBanana(s, p.by); i++); },
-  *bruhaha(s, p) { const n = s.players.length; for (let i = 0; i < n; i++) if (!drawBanana(s, (p.by + i) % n)) return; },
-  *ananab(s, p) { const n = s.players.length; for (let i = 0; i < n; i++) if (!drawBanana(s, (p.by - i + n) % n)) return; },
-  *steal(s, p, ctx) { stealTo(s, p.targets.banana, p.by, ctx, others(s, p.by)); },
-  *snatch(s, p, ctx) { stealTo(s, p.targets.banana, p.by, ctx, neighbours(s, p.by)); },
-  *around(s, p, ctx) {
-    if (p.targets.banana) stealTo(s, p.targets.banana, p.by, ctx, others(s, p.by));
-    if (drawMonkey(s, p.by)) log(s, `${pname(s, p.by)} drew a Monkey Card.`);
-    drawBanana(s, p.by);
+// ---------- card building blocks ----------
+// Each block gets (state, play, ctx, step, T) where T is the play's targets. ctx.moved collects bananas that
+// changed hands (they open the Yoink window). Returning STOP ends the rest of the recipe.
+const STOP = Symbol("stop");
+const ownersFor = (s, me, from) => (from === "neighbours" ? neighbours(s, me) : from === "others" ? others(s, me) : null);
+const BLOCKS = {
+  *drawBananas(s, p, ctx, st) { for (let i = 0; i < Math.max(1, st.count | 0) && drawBanana(s, p.by); i++); },
+  *everyoneDrawsBanana(s, p, ctx, st) {
+    const n = s.players.length;
+    for (let i = 0; i < n; i++) if (!drawBanana(s, st.order === "reverse" ? (p.by - i + n) % n : (p.by + i) % n)) return STOP;
   },
-  *snatchgrab(s, p, ctx) {
-    const from = bananaOwner(s, p.targets.banana);
-    stealTo(s, p.targets.banana, p.by, ctx, neighbours(s, p.by));
-    if (p.targets.player !== undefined && p.targets.player !== from) grabRandom(s, p.targets.player, p.by, 1);
+  *drawMonkeyCards(s, p, ctx, st) { for (let i = 0; i < Math.max(1, st.count | 0); i++) if (drawMonkey(s, p.by)) log(s, `${pname(s, p.by)} drew a Monkey Card.`); },
+  *stealBanana(s, p, ctx, st, T) {
+    const bid = T[st.banana];
+    if (st.from === "anyone" ? !validBanana(s, bid) || bananaOwner(s, bid) === p.by : false) return;
+    stealTo(s, bid, p.by, ctx, ownersFor(s, p.by, st.from));
   },
-  *republic(s, p, ctx) {
-    const o = p.targets.player; const me = s.players[p.by], them = s.players[o];
+  *giveBanana(s, p, ctx, st, T) {
+    const bid = T[st.banana], to = T[st.to];
+    if (!validBanana(s, bid) || to === p.by) return;
+    const from = bananaOwner(s, bid);
+    if (moveBanana(s, bid, to, ctx)) log(s, `${pname(s, from)}'s banana was tossed to ${pname(s, to)}.`, { fx: "move" });
+  },
+  *swapTwoBananas(s, p, ctx, st, T) {
+    const a = T[st.a], b = T[st.b];
+    if (!validBanana(s, a) || !validBanana(s, b)) return;
+    const oa = bananaOwner(s, a), ob = bananaOwner(s, b); if (oa === ob) return;
+    moveBanana(s, a, ob, ctx); moveBanana(s, b, oa, ctx);
+    log(s, `${pname(s, oa)} and ${pname(s, ob)} swapped a banana.`, { fx: "swap" });
+  },
+  *swapAllBananas(s, p, ctx, st, T) {
+    const o = T[st.with]; if (o === p.by) return;
+    const me = s.players[p.by], them = s.players[o];
     const mine = unstashed(me), theirs = unstashed(them);
     me.bananas = me.bananas.filter((b) => b.stashed).concat(theirs);
     them.bananas = them.bananas.filter((b) => b.stashed).concat(mine);
     ctx.moved.push(...mine.map((b) => b.id), ...theirs.map((b) => b.id));
     log(s, `${pname(s, p.by)} swapped ${mine.length} banana(s) for ${pname(s, o)}'s ${theirs.length}.`, { fx: "swap" });
   },
-  *bolshevik(s, p, ctx) {
-    const rich = p.targets.player;
-    for (const r of others(s, rich)) {
-      const opts = unstashed(s.players[rich]).map((b) => b.id);
-      if (!opts.length) break;
-      const bid = opts.length === 1 ? opts[0] : yield { pid: rich, kind: "banana", label: `Bolshevik Banana: give ${pname(s, r)} which banana?`, options: opts };
-      if (validBanana(s, bid, [rich])) { moveBanana(s, bid, r, ctx); log(s, `${pname(s, rich)} gave ${pname(s, r)} ${bdesc(findBanana(s, bid))}.`, { fx: "move" }); }
-    }
-  },
-  *split(s, p, ctx) {
-    const o = p.targets.player, n = s.players.length;
-    const dests = n === 2 ? [(o + 1) % n, (o + 1) % n] : [(o + n - 1) % n, (o + 1) % n];
-    for (const d of dests) {
-      const opts = unstashed(s.players[o]).map((b) => b.id);
-      if (!opts.length || d === o) break;
-      const bid = opts.length === 1 ? opts[0] : yield { pid: p.by, kind: "banana", label: `Banana Split: which of ${pname(s, o)}'s bananas goes to ${pname(s, d)}?`, options: opts };
-      if (validBanana(s, bid, [o])) { moveBanana(s, bid, d, ctx); log(s, `${pname(s, o)}'s ${bdesc(findBanana(s, bid))} went to ${pname(s, d)}.`, { fx: "move" }); }
-    }
-  },
-  *mayhem(s, p, ctx) {
-    const n = s.players.length, step = p.targets.dir === "right" ? 1 : n - 1;
+  *passAllBananas(s, p, ctx, st, T) {
+    const dir = T[st.dir] === "right" ? "right" : "left";
+    const n = s.players.length, step = dir === "right" ? 1 : n - 1;
     const piles = s.players.map((pl) => unstashed(pl));
     s.players.forEach((pl) => { pl.bananas = pl.bananas.filter((b) => b.stashed); });
     piles.forEach((pile, i) => { s.players[(i + step) % n].bananas.push(...pile); ctx.moved.push(...pile.map((b) => b.id)); });
-    log(s, `Everyone passed their unstashed bananas to the ${p.targets.dir}!`, { fx: "swap" });
+    log(s, `Everyone passed their unstashed bananas to the ${dir}!`, { fx: "swap" });
   },
-  *gamble(s, p) {
-    const o = p.targets.player; const a = s.players[p.by], b = s.players[o];
-    [a.hand, b.hand] = [b.hand, a.hand];
-    log(s, `${pname(s, p.by)} and ${pname(s, o)} swapped hands.`, { fx: "swap" });
+  *handOutBananas(s, p, ctx, st, T) {
+    const o = T[st.from], n = s.players.length, name = def(s, p.card).name;
+    const dests = st.to === "theirNeighbours" ? (n === 2 ? [(o + 1) % n, (o + 1) % n] : [(o + n - 1) % n, (o + 1) % n]) : others(s, o);
+    const chooser = st.chooser === "owner" ? o : p.by;
+    for (const d of dests) {
+      const opts = unstashed(s.players[o]).map((b) => b.id);
+      if (!opts.length || d === o) break;
+      const label = st.chooser === "owner" ? `${name}: give ${pname(s, d)} which banana?` : `${name}: which of ${pname(s, o)}'s bananas goes to ${pname(s, d)}?`;
+      const bid = opts.length === 1 ? opts[0] : yield { pid: chooser, kind: "banana", label, options: opts };
+      if (validBanana(s, bid, [o])) {
+        moveBanana(s, bid, d, ctx);
+        log(s, st.chooser === "owner" ? `${pname(s, o)} gave ${pname(s, d)} ${bdesc(findBanana(s, bid))}.` : `${pname(s, o)}'s ${bdesc(findBanana(s, bid))} went to ${pname(s, d)}.`, { fx: "move" });
+      }
+    }
   },
-  *trees(s, p) {
-    for (const bid of [p.targets.banana, p.targets.banana2].filter(Boolean)) {
-      if (!validBanana(s, bid, others(s, p.by))) continue;
+  *rotBanana(s, p, ctx, st, T) {
+    const b = findBanana(s, T[st.banana]); if (!b || b.stashed || b.rotten) return;
+    b.rotten = true; log(s, `${pname(s, bananaOwner(s, b.id))}'s banana got smashed. Rotten!`, { fx: "smash", banana: b.id });
+  },
+  *returnBananasToPile(s, p, ctx, st, T) {
+    for (const bid of (st.bananas || []).map((k) => T[k]).filter(Boolean)) {
+      if (!validBanana(s, bid, ownersFor(s, p.by, st.from))) continue;
       const b = takeBanana(s, bid); b.rotten = true; s.bananaDeck.push(b.id);
       log(s, `${bdesc({ ...b, rotten: false })} went back into the banana deck.`, { fx: "move" });
     }
     shuffle(s, s.bananaDeck);
   },
-  *distraction(s, p, ctx) {
-    const a = p.targets.banana, b = p.targets.banana2;
-    if (!validBanana(s, a) || !validBanana(s, b)) return;
-    const oa = bananaOwner(s, a), ob = bananaOwner(s, b); if (oa === ob) return;
-    moveBanana(s, a, ob, ctx); moveBanana(s, b, oa, ctx);
-    log(s, `${pname(s, oa)} and ${pname(s, ob)} swapped a banana.`, { fx: "swap" });
+  *eatBanana(s, p, ctx, st, T) {
+    const bid = T[st.banana];
+    if (!validBanana(s, bid, ownersFor(s, p.by, st.from))) return;
+    const o = bananaOwner(s, bid);
+    const b = takeBanana(s, bid); b.rotten = true; s.bananaDiscard.push(b.id);
+    log(s, `${pname(s, p.by)} ate ${pname(s, o)}'s ${bdesc({ ...b, rotten: false })}. Yum.`, { fx: "move" });
   },
-  *grab(s, p) { grabRandom(s, p.targets.player, p.by, 1); },
-  *msmponder(s, p) {
-    const o = p.targets.player; const opts = [...s.players[o].hand]; if (!opts.length) return;
-    const cid = yield { pid: p.by, kind: "card", label: `Monkey See, Monkey Ponder: take one card from ${pname(s, o)}`, options: opts, reveal: true };
-    if (removeFromHand(s, o, cid)) { s.players[p.by].hand.push(cid); log(s, `${pname(s, p.by)} took a card from ${pname(s, o)}'s hand.`, { fx: "card" }); }
-  },
-  *msmdo(s, p) {
-    const o = p.targets.player; const opts = [...s.players[o].hand]; if (!opts.length) return;
-    const cid = yield { pid: p.by, kind: "card", label: `Monkey See, Monkey Do: take a card from ${pname(s, o)} and play it now`, options: opts, reveal: true };
-    if (!removeFromHand(s, o, cid)) return;
-    const t = def(s, cid).type;
-    if (t === "action" || t === "anytime") {
-      log(s, `${pname(s, p.by)} took ${def(s, cid).name} from ${pname(s, o)} and plays it!`, { fx: "card" });
-      yield* replayCard(s, p.by, cid);
-    } else {
-      s.players[p.by].hand.push(cid);
-      log(s, `${pname(s, p.by)} took a card from ${pname(s, o)}'s hand (it can't be played right now, so they keep it).`, { fx: "card" });
-    }
-  },
-  *smash(s, p) {
-    const b = findBanana(s, p.targets.banana); if (!b || b.stashed || b.rotten) return;
-    b.rotten = true; log(s, `${pname(s, bananaOwner(s, b.id))}'s banana got smashed. Rotten!`, { fx: "smash", banana: b.id });
-  },
-  *snack(s, p) {
-    if (validBanana(s, p.targets.banana, others(s, p.by))) {
-      const o = bananaOwner(s, p.targets.banana);
-      const b = takeBanana(s, p.targets.banana); b.rotten = true; s.bananaDiscard.push(b.id);
-      log(s, `${pname(s, p.by)} ate ${pname(s, o)}'s ${bdesc({ ...b, rotten: false })}. Yum.`, { fx: "move" });
-    }
-    if (drawMonkey(s, p.by)) log(s, `${pname(s, p.by)} drew a Monkey Card.`);
-  },
-  *gorilla(s) {
-    const who = s.players.map((_, i) => i).filter((i) => unstashed(s.players[i]).length);
-    const reqs = who.map((i) => ({ pid: i, kind: "banana", label: "Surprise Gorilla Attack! Discard one of your bananas", options: unstashed(s.players[i]).map((b) => b.id) }));
+  *everyoneDiscardsBanana(s, p) {
+    const who = everyone(s).filter((i) => unstashed(s.players[i]).length);
+    const name = def(s, p.card).name;
+    const reqs = who.map((i) => ({ pid: i, kind: "banana", label: `${name}! Discard one of your bananas`, options: unstashed(s.players[i]).map((b) => b.id) }));
     const answers = yield reqs;
     who.forEach((i, n) => {
       const bid = validBanana(s, answers[n], [i]) ? answers[n] : unstashed(s.players[i])[0]?.id;
       if (!bid) return;
       const b = takeBanana(s, bid); b.rotten = true; s.bananaDiscard.push(b.id);
-      log(s, `${pname(s, i)} lost ${bdesc({ ...b, rotten: false })} to the gorilla.`, { fx: "move" });
+      log(s, `${pname(s, i)} lost ${bdesc({ ...b, rotten: false })} to the ${name === "Surprise Gorilla Attack" ? "gorilla" : name}.`, { fx: "move" });
     });
   },
-  *toss(s, p, ctx) {
-    const to = p.targets.player;
-    if (!validBanana(s, p.targets.banana) || to === p.by) return;
-    const from = bananaOwner(s, p.targets.banana);
-    if (moveBanana(s, p.targets.banana, to, ctx)) log(s, `${pname(s, from)}'s banana was tossed to ${pname(s, to)}.`, { fx: "move" });
+  *grabRandomCards(s, p, ctx, st, T) {
+    const o = T[st.from]; if (o === p.by) return;
+    grabRandom(s, o, p.by, Math.max(1, st.count | 0), st.except && T[st.except] ? [T[st.except]] : []);
   },
-  *trick(s, p) {
-    const o = p.targets.player;
-    if (!removeFromHand(s, p.by, p.targets.hand)) return;
-    s.players[o].hand.push(p.targets.hand);
-    grabRandom(s, o, p.by, 2, [p.targets.hand]);
+  *giveCard(s, p, ctx, st, T) {
+    const o = T[st.to];
+    if (o === p.by || !removeFromHand(s, p.by, T[st.card])) return STOP;
+    s.players[o].hand.push(T[st.card]);
   },
-  *yoink(s, p, ctx) {
-    if (!validBanana(s, p.targets.banana)) return;
-    const from = bananaOwner(s, p.targets.banana);
-    if (from === p.by) return;
-    moveBanana(s, p.targets.banana, p.by, ctx);
-    log(s, `${pname(s, p.by)} yoinked ${pname(s, from)}'s banana!`, { fx: "move" });
+  *swapHands(s, p, ctx, st, T) {
+    const o = T[st.with]; const a = s.players[p.by], b = s.players[o];
+    [a.hand, b.hand] = [b.hand, a.hand];
+    log(s, `${pname(s, p.by)} and ${pname(s, o)} swapped hands.`, { fx: "swap" });
+  },
+  *lookAndTakeCard(s, p, ctx, st, T) {
+    const o = T[st.from]; const opts = [...s.players[o].hand]; if (!opts.length) return;
+    const name = def(s, p.card).name, play = st.then === "play";
+    const cid = yield { pid: p.by, kind: "card", label: play ? `${name}: take a card from ${pname(s, o)} and play it now` : `${name}: take one card from ${pname(s, o)}`, options: opts, reveal: true };
+    if (!removeFromHand(s, o, cid)) return;
+    const t = def(s, cid).type;
+    if (play && (t === "action" || t === "anytime")) {
+      log(s, `${pname(s, p.by)} took ${def(s, cid).name} from ${pname(s, o)} and plays it!`, { fx: "card" });
+      yield* replayCard(s, p.by, cid);
+    } else {
+      s.players[p.by].hand.push(cid);
+      log(s, play ? `${pname(s, p.by)} took a card from ${pname(s, o)}'s hand (it can't be played right now, so they keep it).` : `${pname(s, p.by)} took a card from ${pname(s, o)}'s hand.`, { fx: "card" });
+    }
   },
 };
+// Run a card's recipe. A step that refers to a target the player skipped is skipped.
+function* runRecipe(s, play, ctx) {
+  const d = def(s, play.card), T = play.targets || {};
+  for (const st of d.effect) {
+    const spec = BLOCK_SPECS[st.do];
+    const missing = Object.entries(spec.refs).some(([f, kind]) => !kind.endsWith("?") && !kind.endsWith("[]") && (T[st[f]] === undefined || T[st[f]] === null));
+    if (missing) continue;
+    const r = yield* BLOCKS[st.do](s, play, ctx, st, T);
+    if (r === STOP || s.over) return;
+  }
+}
 function stealTo(s, bid, to, ctx, owners) {
   if (!validBanana(s, bid, owners)) { log(s, "The banana was out of reach."); return; }
   const from = bananaOwner(s, bid); const b = findBanana(s, bid);
@@ -528,7 +530,7 @@ function grabRandom(s, from, to, n, exclude = []) {
 
 // ---------- validating targets for a normal play ----------
 function checkTargets(s, pi, cid, t) {
-  const k = s.cards[cid], steps = TARGETS[k] || [], clean = {};
+  const k = s.cards[cid], steps = s.R.targets[k] || [], clean = {};
   for (const st of steps) {
     if (st.kind === "dir") { if (!["left", "right"].includes(t?.dir)) return null; clean.dir = t.dir; continue; }
     const opts = st.opts(s, pi, clean, cid);
@@ -542,14 +544,14 @@ function checkTargets(s, pi, cid, t) {
 // Is this card playable by pi right now (ignoring targets)?
 export function canPlay(s, pi, cid) {
   if (s.over || !s.players[pi].hand.includes(cid)) return false;
-  const k = s.cards[cid], t = CARD_DEFS[k].type;
+  const k = s.cards[cid], t = s.R.defs[k].type;
   if (t === "scoring") return false;
   if (t === "reaction") return !s.prompts.length && !s.tasks.length && canReactWith(s, pi, k);
   if (s.phase !== "play" || s.prompts.length || s.tasks.length) return false;
   if (s.window || s.stack.length) return false; // wait for the current card to resolve
   if (t === "action" && (pi !== s.active || s.actionPlayed)) return false;
   // must have at least one way to fill required targets
-  const steps = TARGETS[k] || [];
+  const steps = s.R.targets[k] || [];
   const first = steps[0];
   if (first && first.kind !== "dir" && !first.optional && !first.opts(s, pi, {}, cid).length) return false;
   return true;
@@ -599,12 +601,12 @@ function actInner(s, pi, a) {
     }
     case "play": {
       const cid = a.card; if (!canPlay(s, pi, cid)) return "You can't play that card right now.";
-      const k = s.cards[cid], t = CARD_DEFS[k].type;
+      const k = s.cards[cid], t = s.R.defs[k].type, yo = s.R.defs[k].react?.window === "yoink";
       if (t === "reaction") {
         let targets = {};
-        if (k === "yoink") { targets = checkTargets(s, pi, cid, a.targets); if (!targets) return "Pick a banana that just changed hands."; }
+        if (yo) { targets = checkTargets(s, pi, cid, a.targets); if (!targets) return "Pick a banana that just changed hands."; }
         removeFromHand(s, pi, cid);
-        if (k === "yoink") { s.window = null; pushPlay(s, { card: cid, by: pi, targets }); return null; }
+        if (yo) { s.window = null; pushPlay(s, { card: cid, by: pi, targets }); return null; }
         const top = s.stack[s.stack.length - 1];
         pushPlay(s, { card: cid, by: pi, targets, on: top.uid });
         return null;
@@ -670,7 +672,7 @@ export function viewFor(s, pi) {
       name: p.name, connected: p.connected !== false, handCount: p.hand.length,
       bananas: p.bananas.map((b) => ({ id: b.id, v: b.v, rotten: b.rotten, stashed: b.stashed })),
       score: s.over ? scoreOf(s, i) : undefined,
-      scoringCards: s.over ? p.hand.filter((c) => CARD_DEFS[s.cards[c]].type === "scoring").map((c) => s.cards[c]) : undefined,
+      scoringCards: s.over ? p.hand.filter((c) => s.R.defs[s.cards[c]].type === "scoring").map((c) => s.cards[c]) : undefined,
     })),
     hand,
     decks: { monkey: s.monkeyDeck.length, monkeyDiscard: s.monkeyDiscard.length, banana: s.bananaDeck.length, bananaDiscard: s.bananaDiscard.length },
@@ -686,4 +688,4 @@ export function viewFor(s, pi) {
 }
 
 // Target steps for the client UI (functions are evaluated against a light "view state" built from viewFor()).
-export { others, neighbours, unstashed, bananaOwner };
+export { others, neighbours, unstashed, bananaOwner, BLOCKS };
