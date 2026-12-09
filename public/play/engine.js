@@ -8,7 +8,7 @@
 // (Surprise Gorilla Attack) reads top to bottom. State is kept in memory on the host; it is never serialised.
 import { OFFICIAL_RULES } from "./rules.js";
 
-export const DEFAULTS = { reactSeconds: 6, promptSeconds: 40, yoinkSeconds: 5 };
+export const DEFAULTS = { reactSeconds: 6, promptSeconds: 40, yoinkSeconds: 5, awaySeconds: 20 };
 export { OFFICIAL_RULES };
 
 // ---------- helpers used by targeting ----------
@@ -96,7 +96,10 @@ export function compileRules(rules) {
   const defs = {}, targets = {}, list = [];
   for (const c of rules.cards) {
     if (!c.key || defs[c.key]) throw new Error(`Card key "${c.key}" is missing or used twice.`);
-    defs[c.key] = { ...c, art: c.art === undefined ? (OFFICIAL_RULES.cards.some((o) => o.key === c.key) ? c.key : "") : c.art, targets: c.targets || [], effect: c.effect || [] };
+    // Keys and art names end up in image URLs and HTML attributes on every player's screen, so keep them plain.
+    if (!/^[\w-]{1,40}$/.test(c.key)) throw new Error(`Card key "${c.key}" can only use letters, numbers, - and _.`);
+    const art = c.art === undefined ? (OFFICIAL_RULES.cards.some((o) => o.key === c.key) ? c.key : "") : /^[\w-]{1,40}$/.test(c.art) ? c.art : "";
+    defs[c.key] = { ...c, name: String(c.name || c.key), type: VOCAB.types.includes(c.type) ? c.type : "action", text: String(c.text || ""), art, targets: c.targets || [], effect: c.effect || [] };
     targets[c.key] = (c.targets || []).map(compileTarget);
     for (const st of c.effect || []) if (!BLOCKS[st.do]) throw new Error(`${c.name}: unknown step "${st.do}".`);
     list.push(c.key);
@@ -568,6 +571,7 @@ export function act(s, pi, a, now = Date.now()) {
 }
 function actInner(s, pi, a) {
   if (s.over) return "The game is over.";
+  if (!a || typeof a !== "object") return "Unknown action.";
   const me = s.players[pi]; if (!me) return "Unknown player.";
   switch (a.type) {
     case "begin": {
@@ -586,7 +590,7 @@ function actInner(s, pi, a) {
         b.stashed = true;
         log(s, `${me.name} discarded their hand and stashed ${bdesc(b)}. It's safe now.`, { fx: "stash" });
       } else if (a.which === "refill") {
-        const d = (a.discard || []).filter((c, i, arr) => me.hand.includes(c) && arr.indexOf(c) === i).slice(0, 5);
+        const d = (Array.isArray(a.discard) ? a.discard : []).filter((c, i, arr) => me.hand.includes(c) && arr.indexOf(c) === i).slice(0, 5);
         d.forEach((c) => removeFromHand(s, pi, c)); s.monkeyDiscard.push(...d);
         log(s, `${me.name} discarded ${d.length} card${d.length === 1 ? "" : "s"} and refilled.`, { fx: "turn" });
       } else return "Unknown special action.";
@@ -654,11 +658,32 @@ export function tick(s, now = Date.now()) {
   const before = s.window;
   if (s.window && windowDone(s)) changed = true;
   run(s);
+  if (skipAwayTurn(s)) changed = true;
   if (changed || before !== s.window) s.version++;
   return changed;
 }
 
-export function setConnected(s, pi, on) { if (s.players[pi]) { s.players[pi].connected = on; s.version++; } }
+export function setConnected(s, pi, on) {
+  const p = s.players[pi]; if (!p) return;
+  if (p.connected && !on) p.awaySince = s.now;
+  p.connected = on; s.version++;
+}
+// A player who has dropped out must not freeze the game: once they've been away a while, skip or end their turn.
+function skipAwayTurn(s) {
+  const p = s.players[s.active];
+  if (s.over || p.connected || s.now - (p.awaySince ?? s.now) < s.settings.awaySeconds * 1000) return false;
+  if (s.stack.length || s.window || s.prompts.length || s.tasks.length) return false;
+  if (s.phase === "turnStart") {
+    log(s, `${p.name} is away, so their turn was skipped.`, { fx: "turn" });
+    s.active = (s.active + 1) % s.players.length; s.phase = "turnStart"; s.actionPlayed = false;
+    log(s, `It's ${pname(s, s.active)}'s turn.`, { fx: "turn" });
+  } else {
+    log(s, `${p.name} is away, so their turn ended.`, { fx: "turn" });
+    endTurn(s);
+  }
+  p.awaySince = s.now; // give the next away turn the same grace period
+  return true;
+}
 
 // ---------- what each player may see ----------
 export function viewFor(s, pi) {

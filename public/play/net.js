@@ -76,9 +76,29 @@ function clientConnect(code, onStatus) {
     peer.on("open", () => {
       onStatus?.("connecting");
       const dc = peer.connect(PREFIX + code, { reliable: true, serialization: "json" });
-      dc.on("open", () => { clearTimeout(t); const c = wrapPeerConn(dc); c.close = () => { dc.close(); peer.destroy(); }; resolve(c); });
+      dc.on("open", () => {
+        clearTimeout(t); const c = wrapPeerConn(dc);
+        c.close = () => { dc.close(); peer.destroy(); };
+        c.onClose(() => { try { peer.destroy(); } catch { /* ignore */ } }); // each reconnect makes a new peer; don't leave old ones open
+        resolve(c);
+      });
     });
   });
+}
+
+// Browsers slow timers in background tabs to once a second or less, which would stall reaction windows while
+// the host checks another app. Timers in a worker keep running, so the host ticks from one when it can.
+function startTicker(fn, ms) {
+  try {
+    const src = `setInterval(() => postMessage(0), ${ms});`;
+    const url = URL.createObjectURL(new Blob([src], { type: "text/javascript" }));
+    const w = new Worker(url); URL.revokeObjectURL(url);
+    w.onmessage = fn;
+    return { stop: () => w.terminate() };
+  } catch {
+    const id = setInterval(fn, ms);
+    return { stop: () => clearInterval(id) };
+  }
 }
 
 // ---------- host ----------
@@ -90,7 +110,10 @@ export class Host {
     this.settings = { reactSeconds: 6 };
     this.game = null; this.lastSent = new Map();
     this.transport = hostTransport(code, (conn) => this.accept(conn), onStatus);
-    this.timer = setInterval(() => this.tickNow(), 250);
+    this.timer = startTicker(() => this.tickNow(), 250);
+    // When the host comes back to the tab, catch up at once.
+    this.onVisible = () => { if (!document.hidden) this.tickNow(); };
+    document.addEventListener("visibilitychange", this.onVisible);
   }
   accept(conn) {
     const seatOf = () => this.seats.findIndex((x) => x.conn === conn);
@@ -127,9 +150,14 @@ export class Host {
     if (a.type === "rename" && !this.game) { this.seats[seat].name = String(a.name || "").slice(0, 16).trim() || this.seats[seat].name; return this.broadcast(true); }
     if (seat === 0 && a.type === "settings" && !this.game) { const r = +a.reactSeconds; if ([3, 6, 10, 15].includes(r)) this.settings.reactSeconds = r; return this.broadcast(true); }
     if (seat === 0 && a.type === "start") return this.start();
-    if (seat === 0 && a.type === "kick" && !this.game && a.seat > 0) { const s = this.seats[a.seat]; s?.conn?.send({ t: "err", msg: "The host removed you from the room.", fatal: true }); this.seats.splice(a.seat, 1); return this.broadcast(true); }
+    if (seat === 0 && a.type === "kick" && !this.game && Number.isInteger(a.seat) && a.seat > 0 && this.seats[a.seat]) {
+      const s = this.seats[a.seat]; s.conn?.send({ t: "err", msg: "The host removed you from the room.", fatal: true });
+      const c = s.conn; setTimeout(() => c?.close?.(), 500);
+      this.seats.splice(a.seat, 1); return this.broadcast(true);
+    }
     if (!this.game) return;
-    const err = act(this.game, seat, a);
+    let err;
+    try { err = act(this.game, seat, a); } catch (e) { console.error("Game error", e); err = "Something went wrong with that move."; }
     if (err) this.sendTo(seat, { t: "err", msg: err });
     this.broadcast();
   }
@@ -143,9 +171,14 @@ export class Host {
     this.broadcast(true);
   }
   newGame() { this.game = null; this.seats = this.seats.filter((s) => s.local || s.conn); this.lastSent.clear(); this.broadcast(true); }
-  tickNow() { if (this.game && !this.game.over) { tick(this.game); this.broadcast(); } }
-  lobby() { return { code: this.code, settings: this.settings, rules: this.rules || undefined, rulesName: this.rules?.name, players: this.seats.map((s) => ({ name: s.name, connected: !!(s.local || s.conn) })) }; }
-  payload(seat) { return this.game ? { t: "view", view: viewFor(this.game, seat), lobby: this.lobby() } : { t: "lobby", lobby: this.lobby(), you: seat }; }
+  tickNow() {
+    if (!this.game || this.game.over) return;
+    try { tick(this.game); } catch (e) { console.error("Game error", e); }
+    this.broadcast();
+  }
+  // House rules are only sent with the lobby and with forced updates (game start, someone (re)joining), not with every move.
+  lobby(withRules = true) { return { code: this.code, settings: this.settings, rules: withRules ? this.rules || undefined : undefined, hasRules: !!this.rules, rulesName: this.rules?.name, players: this.seats.map((s) => ({ name: s.name, connected: !!(s.local || s.conn) })) }; }
+  payload(seat, force) { return this.game ? { t: "view", view: viewFor(this.game, seat), lobby: this.lobby(!!force) } : { t: "lobby", lobby: this.lobby(), you: seat }; }
   sendTo(seat, msg) { const s = this.seats[seat]; if (!s) return; if (s.local) this.onUpdate(msg); else s.conn?.send(msg); }
   broadcast(force) {
     const v = this.game ? this.game.version : -1;
@@ -156,12 +189,12 @@ export class Host {
       const timing = this.game && (this.game.window || this.game.prompts.length);
       if (!force && last && last.key === key && (!timing || Date.now() - last.at < 2000)) return;
       this.lastSent.set(i, { key, at: Date.now() });
-      this.sendTo(i, this.payload(i));
+      this.sendTo(i, this.payload(i, force || !last));
     });
   }
   // The host's own actions go through the same path as everyone else's.
   send(msg) { if (msg.t === "act") this.handleAct(0, msg.a); }
-  destroy() { clearInterval(this.timer); this.transport.destroy(); }
+  destroy() { this.timer.stop(); document.removeEventListener("visibilitychange", this.onVisible); this.transport.destroy(); }
 }
 
 // ---------- client ----------
@@ -174,13 +207,15 @@ export class Client {
     this.onStatus(attempt ? "reconnecting" : "connecting");
     try {
       this.conn = await clientConnect(this.code, this.onStatus);
+      if (this.closed) return this.conn.close?.();
+      attempt = 0; // a later drop gets the full set of retries again
       this.onStatus("open");
       this.conn.onMessage((m) => { if (m?.t === "err" && m.fatal) { this.closed = true; } this.onUpdate(m); });
       this.conn.onClose(() => { if (!this.closed) { this.onStatus("lost"); setTimeout(() => this.connect(attempt + 1), 1500); } });
       this.conn.send({ t: "hello", name: this.name, token: this.token });
     } catch (e) {
       if (this.closed) return;
-      if (attempt < 2) setTimeout(() => this.connect(attempt + 1), 2000);
+      if (attempt < 4) setTimeout(() => this.connect(attempt + 1), 2000);
       else this.onStatus("failed", e.message);
     }
   }
