@@ -271,6 +271,7 @@ function render() {
   document.body.dataset.screen = S.screen;
   const keepHand = document.querySelector(".hand")?.scrollLeft ?? 0;
   const keepOpps = document.querySelector(".opps")?.scrollLeft ?? 0;
+  const keepBoard = document.querySelector(".board")?.scrollTop ?? 0;
   if (S.screen === "home") $app.innerHTML = homeHTML();
   else if (S.screen === "joining") $app.innerHTML = joiningHTML();
   else if (S.screen === "lobby") $app.innerHTML = lobbyHTML();
@@ -279,6 +280,7 @@ function render() {
   $app.insertAdjacentHTML("beforeend", sheetHTML());
   const h = document.querySelector(".hand"); if (h) h.scrollLeft = keepHand;
   const o = document.querySelector(".opps"); if (o) o.scrollLeft = keepOpps;
+  const bd = document.querySelector(".board"); if (bd) bd.scrollTop = keepBoard;
   updateTimers();
   motion(before);
   keepAwake();
@@ -414,11 +416,17 @@ function gameHTML() {
     else if (w?.canReact) buttons = `<button class="btn primary" data-act="pass" data-anim="pop|b-pass${ak(w.kind)}${ak(v.stack.at(-1)?.uid)}">Let it happen</button>`;
     else if (v.phase === "play" && myTurn && !v.stack.length && !w && !v.waitingOn.length) buttons = `<button class="btn primary" data-act="end" data-anim="pop|b-end${turnKey()}">End my turn</button>`;
   }
+  // The dock sits on top of your own hand, which stays pinned to the bottom of the screen:
+  // the targeting banner, and on phones the main buttons and reaction timer too.
+  const timerHTML = ts.timer && w ? `<div class="timer"><i data-ms="${+w.msLeft || 0}" data-total="${(w.kind === "yoink" ? 5 : v.settings.reactSeconds) * 1000}"></i></div>` : "";
+  const dock = S.sel
+    ? `<div class="dock"><div class="banner" data-anim="drop|ban${ak(S.sel.cid)}"><img src="${IMG(S.sel.k)}" alt=""><span class="txt">${esc(R.defs[S.sel.k].name)}: ${esc(o?.label || "")}</span>${o?.kind === "dir" ? `<button class="btn small" data-act="pickd" data-d="left">⬅ Left</button><button class="btn small" data-act="pickd" data-d="right">Right ➡</button>` : ""}<button class="btn small" data-act="cancel">Cancel</button></div></div>`
+    : buttons || timerHTML ? `<div class="dock">${timerHTML ? `<div class="dockstatus">${esc(ts.status)}${ts.sub ? ` <span>${esc(ts.sub)}</span>` : ""}</div>${timerHTML}` : ""}${buttons ? `<div class="actions">${buttons}</div>` : ""}</div>` : "";
   const reactable = new Set(w?.canReact ? v.hand.filter((h) => h.playable && R.defs[h.k].type === "reaction").map((h) => h.id) : []);
   return `<div class="game">
     <div class="topbar"><span class="title">Bananarchy</span><span class="pill">Room ${esc(S.code)}</span><span class="pill" title="Banana cards left in the pile">🍌 ${v.decks.banana}</span><span class="conn">${conn}</span><span class="spacer"></span>
-      <button class="btn small ghost" data-act="sound" aria-label="${soundOn() ? "Mute sounds" : "Turn sounds on"}" title="${soundOn() ? "Mute" : "Sound on"}">${soundOn() ? "🔊" : "🔇"}</button><button class="btn small ghost" data-act="sheet" data-s="help">Rules</button><button class="btn small ghost" data-act="leave">Leave</button></div>
-    ${S.sel ? `<div class="banner" data-anim="drop|ban${ak(S.sel.cid)}"><img src="${IMG(S.sel.k)}" alt=""><span class="txt">${esc(R.defs[S.sel.k].name)}: ${esc(o?.label || "")}</span>${o?.kind === "dir" ? `<button class="btn small" data-act="pickd" data-d="left">⬅ Left</button><button class="btn small" data-act="pickd" data-d="right">Right ➡</button>` : ""}<button class="btn small" data-act="cancel">Cancel</button></div>` : ""}
+      <span class="tbfull"><button class="btn small ghost" data-act="sound" aria-label="${soundOn() ? "Mute sounds" : "Turn sounds on"}" title="${soundOn() ? "Mute" : "Sound on"}">${soundOn() ? "🔊" : "🔇"}</button><button class="btn small ghost" data-act="sheet" data-s="help">Rules</button><button class="btn small ghost" data-act="leave">Leave</button></span><button class="btn small ghost tbmenu" data-act="sheet" data-s="menu" aria-label="Menu">☰</button></div>
+    <div class="board">
     <div class="opps">${opps.map((i) => playerBox(i, tc)).join("")}</div>
     <div class="table">
       <div class="piles">
@@ -427,12 +435,14 @@ function gameHTML() {
       </div>
       <div class="center">${stack}
         <div class="status" data-anim="pop|st-${ak(ts.status)}">${esc(ts.status)}</div><div class="substatus">${esc(ts.sub)}</div>
-        ${ts.timer && w ? `<div class="timer"><i data-ms="${+w.msLeft || 0}" data-total="${(w.kind === "yoink" ? 5 : v.settings.reactSeconds) * 1000}"></i></div>` : ""}
+        ${timerHTML}
         <div class="actions">${buttons}</div>
       </div>
     </div>
     <div class="ticker" data-act="sheet" data-s="log">${v.log.slice(-3).map((l) => `<div data-anim="slide|lg${ak(l.i)}">${esc(l.text)}</div>`).join("")}</div>
+    </div>
     <div class="mine ${myTurn ? "active" : ""} ${pickMe ? "pbox pickable" : ""}" data-who="${S.you}" data-anim="rise|mine" ${pickMe ? `data-act="pickp" data-p="${S.you}"` : ""}>
+      ${dock}
       <div class="head"><span class="who">${esc(me.name)} (you)</span>${myTurn ? `<span class="pill" style="background:var(--player);color:#fff;border-color:var(--player)">YOUR TURN</span>` : ""}<span class="spacer" style="flex:1"></span><span class="note">tap a card to read it</span></div>
       <div class="chips">${me.bananas.length ? me.bananas.map((b) => chipHTML(b, { opts: tc.bananaOpts, picked: tc.picked, moved: tc.moved, owner: S.you })).join("") : `<span class="empty">No bananas. Go steal some!</span>`}</div>
       <div class="hand">${v.hand.map((h) => {
@@ -484,6 +494,13 @@ function sheetInner() {
   if (S.sheet === "zoom") return `<div class="scrim" data-act="close"><div class="sheet" data-stop><img class="bigcard" src="${IMG(S.zoomK)}" alt="${esc(R.defs[S.zoomK]?.name)}"><div class="row" style="justify-content:center"><button class="btn" data-act="close">Close</button></div></div></div>`;
   if (S.sheet === "log" && v) return `<div class="scrim" data-act="close"><div class="sheet" data-stop><h3>What happened</h3><ul class="log">${[...v.log].reverse().map((l) => `<li>${esc(l.text)}</li>`).join("")}</ul><div class="row" style="justify-content:center;margin-top:10px"><button class="btn" data-act="close">Close</button></div></div></div>`;
   if (S.sheet === "help") return helpHTML();
+  if (S.sheet === "menu") return `<div class="scrim" data-act="close"><div class="sheet menu" data-stop>
+      <button class="btn" data-act="sound">${soundOn() ? "🔊 Sound on" : "🔇 Sound off"}</button>
+      <button class="btn" data-act="sheet" data-s="help">How to play</button>
+      ${v ? `<button class="btn" data-act="sheet" data-s="log">What happened</button>` : ""}
+      <button class="btn danger" data-act="leave">Leave the game</button>
+      <button class="btn ghost" data-act="close">Close</button>
+    </div></div>`;
   if (S.sheet === "special" && v) {
     const mine = v.players[S.you].bananas.filter((b) => !b.stashed);
     return `<div class="scrim" data-act="close"><div class="sheet" data-stop>
