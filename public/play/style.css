@@ -334,3 +334,73 @@ p.note.house { background: #fff6d6; border: 2px solid #000; border-radius: 10px;
 .pname .botmark { font-size: 13px; }
 .check { display: flex; gap: 8px; align-items: flex-start; font-size: 14px; margin: 0 0 14px; cursor: pointer; }
 .check input { width: 18px; height: 18px; margin: 1px 0 0; flex: none; accent-color: #000; }
+
+/* ================= Phones (2026-12-10) ================= */
+/* Your hand is pinned to the bottom of the screen and the board scrolls above it,
+   so you never scroll down to play or react. The dock on top of your hand holds the
+   targeting banner, and on phones the main buttons and the reaction timer too. */
+.board { display: flex; flex-direction: column; gap: 8px; }
+.dock { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.dock:not(:has(.banner)) { display: none; } /* bigger screens keep buttons and timer on the table */
+.dock .banner { position: static; }
+.dock .timer { width: 100%; }
+.tbmenu { display: none; }
+.dockstatus { display: none; }
+.splash { overflow: hidden; } /* its ring burst is wider than the screen */
+.sheet.menu { display: flex; flex-direction: column; gap: 12px; max-width: 420px; }
+@media (min-height: 501px) {
+  .game { height: 100vh; height: 100dvh; min-height: 0; }
+  .board > * { flex-shrink: 0; }
+  .board { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px 8px 8px 4px; margin: 0 -8px 0 -4px; scrollbar-width: none; }
+  .board::-webkit-scrollbar { display: none; }
+  .mine { flex: none; margin-top: 0; }
+}
+@media (max-width: 600px) {
+  .game { gap: 6px; padding: 6px 0 8px; }
+  .tbfull { display: none; }
+  .tbmenu { display: inline-block; font-size: 20px; line-height: 1; }
+  .topbar { padding: 4px 6px 4px 10px; }
+  .dock:not(:has(.banner)) { display: flex; }
+  .dockstatus { display: block; }
+  .dock .actions { flex-wrap: nowrap; }
+  .dock .actions .btn { flex: 0 1 auto; min-width: 0; white-space: normal; padding: 8px 14px; font-size: 17px; line-height: 1.1; }
+  .dock .actions .btn.big { font-size: 20px; }
+  .table .actions, .table .timer { display: none; }
+  .pbox { flex: 1 0 128px; padding: 4px 7px 6px; border-width: 2.5px; }
+  .pbox .pname { font-size: 15px; }
+  .pbox .meta { margin: 0 0 3px; }
+  .chips { min-height: 24px; gap: 3px; }
+  .chip img { width: 22px; }
+  .table { min-height: 0; padding: 8px; gap: 8px; border-radius: 18px; box-shadow: 4px 4px 0 #000; }
+  .piles { gap: 12px; }
+  .pile, .pile img { width: 40px; }
+  .stack { min-height: 0; }
+  .stack .sc { margin-left: -18px; }
+  .stack .sc img { width: 58px; }
+  .stack .sc.top img { width: 84px; }
+  .discardimg { width: 68px; }
+  .status { font-size: 21px; }
+  .substatus { font-size: 12px; }
+  .ticker { padding: 4px 10px; box-shadow: 2px 2px 0 #000; }
+  .ticker div:not(:last-child) { display: none; }
+  .mine { padding: 6px 8px 4px; display: grid; grid-template-columns: auto 1fr; column-gap: 10px; align-items: center; }
+  .mine > .dock, .mine > .hand { grid-column: 1 / -1; }
+  .mine .head { margin-bottom: 0; }
+  .mine .head .note, .mine .head .spacer { display: none; }
+  .mine > .chips { min-height: 0; }
+  .dock .timer { height: 10px; }
+  .dockstatus { font-weight: 700; font-size: 14px; line-height: 1.25; text-align: center; }
+  .dockstatus span { font-weight: 400; }
+  .mine .head .who { font-size: 18px; }
+  .mine .chips .chip img { width: 30px; }
+  .hand { padding-top: 8px; }
+  .hand .hc img { width: 80px; }
+  .dock .banner { font-size: 16px; padding: 6px 8px; gap: 8px; }
+  .dock .banner img { width: 32px; }
+}
+/* Fingers: bigger tap targets */
+@media (pointer: coarse) {
+  .btn.small { min-height: 44px; min-width: 44px; }
+  .chip.pickable { padding: 4px; margin: -4px; }
+  .chip.pickable img, .chip.picked img { width: 40px; }
+}
