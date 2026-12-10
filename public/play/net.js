@@ -2,7 +2,8 @@
 // and every other player connects to it directly (WebRTC through PeerJS, no game server needed).
 // For local testing, ?net=local uses a BroadcastChannel between tabs of one browser instead.
 
-import { createGame, act, tick, viewFor, setConnected } from "./engine.js";
+import { createGame, act, tick, viewFor, setConnected, addNote } from "./engine.js";
+import { BotDriver, BOT_NAMES } from "./bot.js";
 
 const PREFIX = "bananarchy-v1-";
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -102,12 +103,15 @@ function startTicker(fn, ms) {
 }
 
 // ---------- host ----------
-// Seats: [{name, token, conn|null, local:boolean}]. Seat 0 is the host.
+// Seats: [{name, token, conn|null, local:boolean, bot?:true, autopilot?:true}]. Seat 0 is the host.
+// Computer players (bot seats) run here in the host's browser. A person who drops out mid-game gets a bot
+// playing for them (autopilot) until they come back, if the host left that on.
 export class Host {
   constructor(code, hostName, hostToken, onUpdate, onStatus, opts = {}) {
     this.code = code; this.onUpdate = onUpdate; this.rules = opts.rules || null;
     this.seats = [{ name: hostName, token: hostToken, conn: null, local: true }];
-    this.settings = { reactSeconds: 6 };
+    this.settings = { reactSeconds: 6, botsFill: true };
+    this.bots = null;
     this.game = null; this.lastSent = new Map();
     this.transport = hostTransport(code, (conn) => this.accept(conn), onStatus);
     this.timer = startTicker(() => this.tickNow(), 250);
@@ -130,8 +134,12 @@ export class Host {
           seat = this.seats.push({ name, token, conn }) - 1;
         } else {
           const old = this.seats[seat].conn; if (old && old !== conn) old.send({ t: "err", msg: "You joined from another tab.", fatal: true });
-          this.seats[seat].conn = conn; if (!this.game) this.seats[seat].name = name;
-          if (this.game) setConnected(this.game, seat, true);
+          const st = this.seats[seat];
+          st.conn = conn; st.goneAt = null; if (!this.game) st.name = name;
+          if (this.game) {
+            if (st.autopilot) { st.autopilot = false; addNote(this.game, `${st.name} is back and takes over from the computer.`); }
+            setConnected(this.game, seat, true);
+          }
         }
         this.lastSent.delete(seat);
         this.broadcast(true);
@@ -139,7 +147,7 @@ export class Host {
     });
     conn.onClose(() => {
       const seat = seatOf(); if (seat < 0) return;
-      this.seats[seat].conn = null;
+      this.seats[seat].conn = null; this.seats[seat].goneAt = Date.now();
       if (!this.game) this.seats.splice(seat, 1);
       else setConnected(this.game, seat, false);
       this.broadcast(true);
@@ -148,7 +156,12 @@ export class Host {
   handleAct(seat, a) {
     if (!a || typeof a !== "object") return;
     if (a.type === "rename" && !this.game) { this.seats[seat].name = String(a.name || "").slice(0, 16).trim() || this.seats[seat].name; return this.broadcast(true); }
-    if (seat === 0 && a.type === "settings" && !this.game) { const r = +a.reactSeconds; if ([3, 6, 10, 15].includes(r)) this.settings.reactSeconds = r; return this.broadcast(true); }
+    if (seat === 0 && a.type === "settings" && !this.game) {
+      const r = +a.reactSeconds; if ([3, 6, 10, 15].includes(r)) this.settings.reactSeconds = r;
+      if (typeof a.botsFill === "boolean") this.settings.botsFill = a.botsFill;
+      return this.broadcast(true);
+    }
+    if (seat === 0 && a.type === "addBot" && !this.game) { this.addBot(); return this.broadcast(true); }
     if (seat === 0 && a.type === "start") return this.start();
     if (seat === 0 && a.type === "kick" && !this.game && Number.isInteger(a.seat) && a.seat > 0 && this.seats[a.seat]) {
       const s = this.seats[a.seat]; s.conn?.send({ t: "err", msg: "The host removed you from the room.", fatal: true });
@@ -161,28 +174,55 @@ export class Host {
     if (err) this.sendTo(seat, { t: "err", msg: err });
     this.broadcast();
   }
+  addBot() {
+    if (this.seats.length >= MAX_PLAYERS) return false;
+    const taken = new Set(this.seats.map((s) => s.name.toLowerCase()));
+    const free = BOT_NAMES.filter((n) => !taken.has(n.toLowerCase()));
+    const name = free.length ? free[Math.floor(Math.random() * free.length)] : `Bot ${this.seats.length}`;
+    this.seats.push({ name, token: null, conn: null, bot: true });
+    return true;
+  }
   start() {
-    const seats = this.seats.filter((s) => s.local || s.conn);
-    if (seats.length < 2) return this.sendTo(0, { t: "err", msg: "You need at least 2 players." });
+    const seats = this.seats.filter((s) => s.local || s.conn || s.bot);
+    if (seats.length < 2) return this.sendTo(0, { t: "err", msg: "You need at least 2 players. Add a computer player to play solo." });
     this.seats = seats;
+    seats.forEach((s) => { s.autopilot = false; s.goneAt = null; });
+    this.bots = new BotDriver();
     const deck = +new URLSearchParams(location.search).get("deck") || 0;
     this.game = createGame(seats.map((s) => s.name), { settings: { reactSeconds: this.settings.reactSeconds }, bananaDeckSize: deck, rules: this.rules || undefined });
     this.lastSent.clear();
     this.broadcast(true);
   }
-  newGame() { this.game = null; this.seats = this.seats.filter((s) => s.local || s.conn); this.lastSent.clear(); this.broadcast(true); }
+  newGame() { this.game = null; this.bots = null; this.seats = this.seats.filter((s) => s.local || s.conn || s.bot); this.seats.forEach((s) => { s.autopilot = false; }); this.lastSent.clear(); this.broadcast(true); }
   tickNow() {
     if (!this.game || this.game.over) return;
     try { tick(this.game); } catch (e) { console.error("Game error", e); }
+    this.autopilot();
+    if (this.bots) {
+      const botSeats = this.seats.map((s, i) => (s.bot || s.autopilot ? i : -1)).filter((i) => i >= 0);
+      try { this.bots.step(this.game, botSeats, Date.now(), (seat, a) => act(this.game, seat, a)); } catch (e) { console.error("Bot error", e); }
+    }
     this.broadcast();
   }
+  // A person who has been gone a while gets a computer player in their seat (before the engine starts skipping their turns).
+  autopilot() {
+    if (!this.settings.botsFill) return;
+    const g = this.game, now = Date.now(), wait = Math.max(5, (g.settings.awaySeconds || 20) - 5) * 1000;
+    this.seats.forEach((s, i) => {
+      if (s.local || s.bot || s.conn || s.autopilot || !s.goneAt || now - s.goneAt < wait) return;
+      s.autopilot = true;
+      setConnected(g, i, true);
+      addNote(g, `${s.name} dropped out, so the computer plays for them until they're back.`);
+    });
+  }
   // House rules are only sent with the lobby and with forced updates (game start, someone (re)joining), not with every move.
-  lobby(withRules = true) { return { code: this.code, settings: this.settings, rules: withRules ? this.rules || undefined : undefined, hasRules: !!this.rules, rulesName: this.rules?.name, players: this.seats.map((s) => ({ name: s.name, connected: !!(s.local || s.conn) })) }; }
+  lobby(withRules = true) { return { code: this.code, settings: this.settings, rules: withRules ? this.rules || undefined : undefined, hasRules: !!this.rules, rulesName: this.rules?.name, players: this.seats.map((s) => ({ name: s.name, connected: !!(s.local || s.conn || s.bot || s.autopilot), bot: s.bot ? true : undefined, autopilot: s.autopilot ? true : undefined })) }; }
   payload(seat, force) { return this.game ? { t: "view", view: viewFor(this.game, seat), lobby: this.lobby(!!force) } : { t: "lobby", lobby: this.lobby(), you: seat }; }
-  sendTo(seat, msg) { const s = this.seats[seat]; if (!s) return; if (s.local) this.onUpdate(msg); else s.conn?.send(msg); }
+  sendTo(seat, msg) { const s = this.seats[seat]; if (!s || s.bot) return; if (s.local) this.onUpdate(msg); else s.conn?.send(msg); }
   broadcast(force) {
     const v = this.game ? this.game.version : -1;
     this.seats.forEach((s, i) => {
+      if (s.bot || (!s.local && !s.conn)) return;
       const key = this.game ? `${v}` : JSON.stringify(this.lobby()) + i;
       // Views carry countdowns, so resend every 2s while a timer runs to keep clocks in step.
       const last = this.lastSent.get(i);
