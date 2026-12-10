@@ -81,11 +81,12 @@ function onStatus(st, msg) {
   if (st === "error") toast(msg);
   render();
 }
-function createRoom() {
+function createRoom(bots = 0) {
   if (!saveName()) return;
   const code = newCode(); S.code = code; S.isHost = true;
   history.replaceState(null, "", `?room=${code}${netQuery}`);
   S.net = new Host(code, S.name, tokenFor(code), onMessage, onStatus, { rules: houseRules()?.rules || null });
+  for (let i = 0; i < bots; i++) S.net.addBot();
   S.net.broadcast(true);
 }
 function joinRoom() {
@@ -304,6 +305,7 @@ function homeHTML() {
       <p class="or">or</p>
       <button class="btn ghost" style="width:100%" data-act="create">Start a new room instead</button>` : `
       <button class="btn primary big" style="width:100%" data-act="create">Create a room</button>
+      <button class="btn" style="width:100%;margin-top:10px" data-act="solo">🤖 Play against the computer</button>
       <p class="or">or join a friend</p>
       <div class="row"><input id="code" class="field" style="flex:1;font:inherit;font-size:17px;padding:10px 12px;border:2px solid var(--ink);border-radius:10px;margin:0;text-transform:uppercase" placeholder="Room code" maxlength="6"><button class="btn" data-act="join">Join</button></div>`}
     <p class="note" style="margin-top:14px">No accounts. The person who creates the room keeps the page open while you play, because their browser runs the game.</p>
@@ -333,11 +335,13 @@ function lobbyHTML() {
     <p class="note">Send the link (or the code) to 1 to 5 friends. It works on phones.</p>
     ${L.rules ? `<p class="note house"><b>House rules:</b> this room plays with ${esc(L.rulesName || "draft card rules")} from the card editor.</p>` : ""}
     <h3 style="margin-top:14px">Players (${n}/${MAX_PLAYERS})</h3>
-    <ul class="plist">${L.players.map((p, i) => `<li data-anim="pop|pl${i}-${ak(p.name)}"><span class="dot ${p.connected ? "" : "off"}"></span><b>${esc(p.name)}</b>${i === S.you ? " (you)" : ""}<span class="tag">${i === 0 ? "host" : S.isHost ? `<button class="btn small ghost" data-act="kick" data-seat="${i}">Remove</button>` : ""}</span></li>`).join("")}</ul>
+    <ul class="plist">${L.players.map((p, i) => `<li data-anim="pop|pl${i}-${ak(p.name)}"><span class="dot ${p.connected ? "" : "off"}"></span><b>${esc(p.name)}</b>${i === S.you ? " (you)" : ""}${p.bot ? ` <span class="botmark" title="Computer player">🤖 computer</span>` : ""}<span class="tag">${i === 0 ? "host" : S.isHost ? `<button class="btn small ghost" data-act="kick" data-seat="${i}">Remove</button>` : ""}</span></li>`).join("")}</ul>
+    ${S.isHost && n < MAX_PLAYERS ? `<button class="btn small" data-act="addbot" style="margin-bottom:12px">🤖 Add a computer player</button>` : ""}
     ${S.isHost ? `
       <div class="field"><label for="react">Time to react to a card</label>
         <select id="react" data-act="react">${[3, 6, 10, 15].map((s) => `<option value="${s}" ${L.settings.reactSeconds === s ? "selected" : ""}>${s} seconds${s === 6 ? " (recommended)" : ""}</option>`).join("")}</select></div>
-      <button class="btn primary big" style="width:100%" data-act="start" ${n < 2 ? "disabled" : ""}>${n < 2 ? "Waiting for friends…" : `Start with ${n} players`}</button>
+      <label class="check"><input type="checkbox" data-act="botsfill" ${L.settings.botsFill !== false ? "checked" : ""}> If someone drops out, the computer plays for them until they're back</label>
+      <button class="btn primary big" style="width:100%" data-act="start" ${n < 2 ? "disabled" : ""}>${n < 2 ? "Invite a friend or add a computer player" : `Start with ${n} players`}</button>
       <p class="note" style="margin-top:10px">Keep this tab open: your browser runs the game for everyone.</p>`
       : `<p class="note">Waiting for ${esc(L.players[0]?.name)} to start the game…</p>`}
     ${S.status === "error" ? `<p class="note" style="color:var(--danger)">${esc(S.statusMsg)}</p>` : ""}
@@ -364,7 +368,7 @@ function playerBox(i, tc) {
   const v = V(), p = v.players[i], active = v.active === i, pick = tc.playerOpts?.includes(i);
   const thinking = v.waitingOn.includes(i);
   return `<div class="pbox ${active ? "active" : ""} ${pick ? "pickable" : ""} ${p.connected ? "" : "off"}" data-who="${i}" data-anim="rise|pb${i}${active ? ` wiggle|turn${turnKey()}` : ""}" ${pick ? `data-act="pickp" data-p="${i}"` : ""}>
-    <div class="pname">${active ? `<span class="turn">TURN</span>` : ""}${esc(p.name)}${p.connected ? "" : " (away)"}</div>
+    <div class="pname">${active ? `<span class="turn">TURN</span>` : ""}${esc(p.name)}${p.connected ? "" : " (away)"}${S.lobby?.players?.[i]?.bot ? ` <span class="botmark" title="Computer player">🤖</span>` : S.lobby?.players?.[i]?.autopilot ? ` <span class="botmark" title="The computer is playing for them until they're back">🤖 auto</span>` : ""}</div>
     <div class="meta"><span class="handcount"><img src="${IMG("monkey-back")}" alt="">×${p.handCount}</span><span>${p.bananas.length} 🍌</span>${thinking ? `<span class="thinking">choosing…</span>` : ""}</div>
     <div class="chips">${p.bananas.length ? p.bananas.map((b) => chipHTML(b, { opts: tc.bananaOpts, picked: tc.picked, moved: tc.moved, owner: i })).join("") : `<span class="empty">no bananas</span>`}</div>
   </div>`;
@@ -552,6 +556,8 @@ $app.addEventListener("click", (e) => {
     case "sound": setSound(!soundOn()); return render();
     case "houseoff": try { const h = JSON.parse(localStorage.getItem(HOUSE_KEY)); h.on = false; localStorage.setItem(HOUSE_KEY, JSON.stringify(h)); } catch { /* ignore */ } return render();
     case "create": return createRoom();
+    case "solo": return createRoom(2);
+    case "addbot": return send({ type: "addBot" });
     case "join": return joinRoom();
     case "leave": return leave();
     case "help": S.sheet = "help"; return render();
@@ -579,7 +585,10 @@ $app.addEventListener("click", (e) => {
     case "answer": { const pr = V().prompts[0]; if (!pr) return; const val = pr.kind === "player" ? +t.dataset.v : t.dataset.v; send({ type: "answer", prompt: pr.id, value: val }); S.promptPick = val; return; }
   }
 });
-$app.addEventListener("change", (e) => { if (e.target.dataset.act === "react") send({ type: "settings", reactSeconds: +e.target.value }); });
+$app.addEventListener("change", (e) => {
+  if (e.target.dataset.act === "react") send({ type: "settings", reactSeconds: +e.target.value });
+  if (e.target.dataset.act === "botsfill") send({ type: "settings", botsFill: e.target.checked });
+});
 $app.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target.id === "code") joinRoom(); });
 function copy(text) { navigator.clipboard?.writeText(text).then(() => toast("Link copied!"), () => toast(text)); }
 

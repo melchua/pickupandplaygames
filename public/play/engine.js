@@ -663,6 +663,9 @@ export function tick(s, now = Date.now()) {
   return changed;
 }
 
+// A line in the game log from outside the rules (the host announcing a computer player taking a seat).
+export function addNote(s, text) { log(s, text); s.version++; }
+
 export function setConnected(s, pi, on) {
   const p = s.players[pi]; if (!p) return;
   if (p.connected && !on) p.awaySince = s.now;
